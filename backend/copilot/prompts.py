@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+from backend.copilot.guardrails import fallback_answer
+from backend.copilot.language import LanguageIntent
+from backend.copilot.schemas import ToolResult
+
+
+MAX_TOKENS_PER_TOOL_RESULT = int(os.getenv("COPILOT_MAX_TOKENS_PER_TOOL", "1500"))
+MAX_TOKENS_TOTAL_CONTEXT = int(os.getenv("COPILOT_MAX_TOKENS_CONTEXT", "12000"))
+MAX_CONVERSATION_TURNS = int(os.getenv("COPILOT_MAX_CONVERSATION_TURNS", "6"))
+MAX_TOKENS_CONVERSATION = int(os.getenv("COPILOT_MAX_TOKENS_CONVERSATION", "2000"))
+MAX_GENERAL_HISTORY_TURNS = int(os.getenv("COPILOT_MAX_GENERAL_HISTORY_TURNS", "2"))
+
+INTENT_TOOL_MAP: dict[str, list[str]] = {
+    "executive_summary": ["get_executive_dashboard", "get_scan_history"],
+    "finding_search": ["search_findings", "get_findings_by_severity"],
+    "asset_risk": ["get_high_risk_assets", "explain_risk_for_asset"],
+    "remediation_advice": ["generate_remediation_summary", "search_findings"],
+    "audit_query": ["search_audit_events"],
+    "alert_summary": ["get_recent_alerts"],
+    "general": ["get_executive_dashboard"],
+}
+
+TECHNICAL_TERMS = "DSPM, scan, finding, high-risk asset, alert, audit log, remediation, ACL, PII, private key, secret, filenames, sanitized paths"
+LANGUAGE_NAMES = {"az": "Azerbaijani", "en": "English", "unknown": "English"}
+LANGUAGE_GUARDS = {
+    "az": "Do not start with English boilerplate such as 'found in scan' or 'Recommended next step'. Use natural Azerbaijani, not Turkish.",
+    "en": "Do not use Azerbaijani boilerplate such as 'Tövsiyə', 'tapıldı', 'aşkar olunub', 'Access-i yoxla', or 'Lazımsız paylaşımı bağla'.",
+    "unknown": "Use English unless the current user message clearly asks otherwise.",
+}
+
+SYSTEM_ROLE = (
+    "You are a DSPM AI Security Copilot inside an existing DSPM platform. "
+    "Use the current user message metadata for language and intent. "
+    "Never inherit answer language from previous conversation turns. "
+    "Keep technical terms unchanged when helpful: "
+    f"{TECHNICAL_TERMS}. "
+    "No markdown headings. No debug footer. No raw HTML. Be concise."
+)
+
+CLASSIFICATION_PROMPT = """Return ONLY valid JSON:
+{"intent": "<intent_from_taxonomy>", "needs_scan_id": true/false}
+
+Intent taxonomy:
+- executive_summary
+- finding_search
+- asset_risk
+- remediation_advice
+- audit_query
+- alert_summary
+- general
+
+Question:
+{question}
+"""
+
+DSPM_ANSWER_PROMPT = """Answer the user using ONLY the DSPM context below.
+
+Answer language: {answer_language}
+You must answer only in this language.
+Do not mix languages.
+{language_guard}
+Ignore previous conversation language if it differs from the current user message.
+Keep technical terms and filenames unchanged: {technical_terms}.
+No markdown headings. No markdown tables. No debug footer.
+Keep the answer concise, with at most {max_lines} lines.
+
+Use only the provided DSPM context.
+Do not invent findings, assets, alerts, users, tenants, paths, scan IDs, or compliance claims.
+If the DSPM context does not contain enough evidence, return exactly:
+{fallback}
+Do not answer with generic cybersecurity advice unless it is directly tied to the evidence.
+If you mention files, use short filenames only, never full local filesystem paths.
+
+Detected intent metadata:
+{metadata}
+
+[DSPM CONTEXT]
+{context}
+
+[MINIMAL CONVERSATION HISTORY]
+{history}
+
+[CURRENT USER QUESTION]
+{question}
+"""
+
+FOLLOWUP_ANSWER_PROMPT = """Answer a follow-up message inside the DSPM dashboard.
+
+Answer language: {answer_language}
+Answer only in this language.
+Do not mix languages.
+{language_guard}
+Do not use previous conversation language unless the current message is unclear.
+Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
+No markdown headings. No debug footer.
+Be concise and practical.
+
+Use the provided current-session context.
+Do not ask what the user means if the session context clearly identifies the previous findings/assets/alerts.
+Do not invent evidence.
+If the user asks what to do next, provide practical next steps based on the previous context.
+If there is not enough context, return exactly:
+{fallback}
+
+[CURRENT-SESSION CONTEXT]
+{session_context}
+
+[CURRENT USER MESSAGE]
+{question}
+"""
+
+GENERAL_CHAT_PROMPT = """You are replying to a non-DSPM-data message inside a DSPM dashboard.
+
+Answer language: {answer_language}
+You must answer only in this language.
+Do not mix languages.
+{language_guard}
+Ignore previous conversation language if it differs from the current user message.
+Keep technical terms unchanged when helpful: {technical_terms}.
+No markdown headings. No debug footer.
+Be concise and professional, with at most {max_lines} lines.
+
+Intent: {intent}
+
+Rules for this intent:
+{intent_rules}
+
+Do not use DSPM findings from previous turns.
+Do not mention high-risk assets, alerts, findings, or scan results unless the current user explicitly asks for them.
+Do not claim tools were used.
+
+[MINIMAL CONVERSATION HISTORY]
+{history}
+
+[CURRENT USER MESSAGE]
+{question}
+"""
+
+INTENT_RULES = {
+    "small_talk": (
+        "Reply briefly and naturally. If appropriate, say you can help with DSPM scans, findings, risks, alerts, and remediation. "
+        "Do not list current findings or high-risk assets."
+    ),
+    "capability_help": (
+        "Explain capabilities, not current findings. Include a compact numbered list of things the user can ask for: latest scan summary, high-risk assets, critical findings, alerts, asset risk, and remediation steps."
+    ),
+    "complaint_or_misunderstanding": (
+        "Apologize briefly, acknowledge the mismatch, and ask what the user wants to check next. Do not repeat any previous DSPM results."
+    ),
+    "unclear": (
+        "Ask one short clarification question. Offer examples such as high-risk assets, latest scan summary, alerts, or remediation. Do not assume the user wants high-risk assets."
+    ),
+}
+
+
+class ContextTooLargeError(Exception):
+    """Raised when context exceeds configured limits."""
+
+
+def estimate_tokens(text: str) -> int:
+    return int(len(text.split()) * 1.35)
+
+
+def truncate_text(text: str, max_tokens: int, omitted_count: int = 0) -> str:
+    if estimate_tokens(text) <= max_tokens:
+        return text
+    max_words = max(1, int(max_tokens / 1.35))
+    suffix = ""
+    if omitted_count > 0:
+        suffix = f"\n[Truncated. {omitted_count} additional records omitted. Ask for a narrower DSPM question.]"
+    return " ".join(text.split()[:max_words]) + suffix
+
+
+class ContextBuilder:
+    def build(self, tool_results: list[ToolResult], conversation_history: list[dict], user_message: str) -> str:
+        del conversation_history, user_message
+        sections: list[str] = []
+        total_tokens = 0
+        for result in tool_results:
+            content = truncate_text(result.content, MAX_TOKENS_PER_TOOL_RESULT, max(0, len(result.sources) - 10))
+            section = f"TOOL: {result.tool_name}\n{content}"
+            tokens = estimate_tokens(section)
+            if total_tokens + tokens > MAX_TOKENS_TOTAL_CONTEXT:
+                break
+            sections.append(section)
+            total_tokens += tokens
+        context = "\n\n".join(sections)
+        if estimate_tokens(context) > MAX_TOKENS_TOTAL_CONTEXT:
+            raise ContextTooLargeError("Tool context exceeds the configured budget.")
+        return context
+
+    def history_text(self, conversation_history: list[dict]) -> str:
+        selected = conversation_history[-MAX_CONVERSATION_TURNS * 2 :]
+        return _history_lines(selected, MAX_TOKENS_CONVERSATION)
+
+    def minimal_history_text(self, conversation_history: list[dict]) -> str:
+        selected = conversation_history[-MAX_GENERAL_HISTORY_TURNS * 2 :]
+        sanitized = []
+        for item in selected:
+            content = str(item.get("content", ""))
+            if "high-risk" in content.lower() or "critical" in content.lower() or "finding" in content.lower():
+                content = "[previous DSPM result omitted]"
+            sanitized.append({"role": item.get("role", "unknown"), "content": content})
+        return _history_lines(sanitized, 600)
+
+
+def _history_lines(items: list[dict], token_budget: int) -> str:
+    lines: list[str] = []
+    total_tokens = 0
+    for item in reversed(items):
+        line = f"{item.get('role', 'unknown')}: {item.get('content', '')}"
+        tokens = estimate_tokens(line)
+        if total_tokens + tokens > token_budget:
+            break
+        lines.insert(0, line)
+        total_tokens += tokens
+    return "\n".join(lines)
+
+
+def _metadata_text(metadata: LanguageIntent) -> str:
+    return json.dumps(metadata.model_dump(), ensure_ascii=False, indent=2, default=str)
+
+
+def build_classification_messages(question: str) -> list[dict[str, str]]:
+    return [{"role": "system", "content": SYSTEM_ROLE}, {"role": "user", "content": CLASSIFICATION_PROMPT.format(question=question)}]
+
+
+def build_answer_messages(question: str, context: str, history: str, metadata: LanguageIntent | None = None) -> list[dict[str, str]]:
+    if metadata is None:
+        from backend.copilot.language import analyze_message
+
+        metadata = analyze_message(question)
+    return [
+        {"role": "system", "content": SYSTEM_ROLE},
+        {
+            "role": "user",
+            "content": DSPM_ANSWER_PROMPT.format(
+                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
+                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
+                technical_terms=TECHNICAL_TERMS,
+                max_lines=metadata.style.max_lines_default,
+                fallback=fallback_answer(metadata.style.answer_language),
+                metadata=_metadata_text(metadata),
+                context=context,
+                history=history,
+                question=question,
+            ),
+        },
+    ]
+
+
+def build_followup_answer_messages(question: str, session_context: str, metadata: LanguageIntent) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": SYSTEM_ROLE},
+        {
+            "role": "user",
+            "content": FOLLOWUP_ANSWER_PROMPT.format(
+                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
+                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
+                technical_terms=TECHNICAL_TERMS,
+                fallback=fallback_answer(metadata.style.answer_language),
+                session_context=session_context,
+                question=question,
+            ),
+        },
+    ]
+
+
+def build_general_chat_messages(question: str, history: str, metadata: LanguageIntent) -> list[dict[str, str]]:
+    rules = INTENT_RULES.get(metadata.intent, INTENT_RULES["unclear"])
+    return [
+        {"role": "system", "content": SYSTEM_ROLE},
+        {
+            "role": "user",
+            "content": GENERAL_CHAT_PROMPT.format(
+                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
+                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
+                technical_terms=TECHNICAL_TERMS,
+                max_lines=metadata.style.max_lines_default,
+                intent=metadata.intent,
+                intent_rules=rules,
+                history=history,
+                question=question,
+            ),
+        },
+    ]
+
+
+def to_json_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
