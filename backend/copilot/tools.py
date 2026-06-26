@@ -6,6 +6,9 @@ from typing import Any
 
 from backend.copilot.prompts import MAX_TOKENS_PER_TOOL_RESULT, estimate_tokens, to_json_text, truncate_text
 from backend.copilot.schemas import SourceRef, ToolResult
+from backend.copilot.skills.compliance import compliance_mapping
+from backend.copilot.skills.scan_comparison import compare_recent_scans, finding_history, remediation_status
+from backend.copilot.skills.scan_summary import severity_distribution
 from backend.security import Principal
 from backend.store import read_alerts, read_audit_log, read_scan_history, read_scan_report
 
@@ -100,6 +103,29 @@ def _format_file(file_obj: dict, scan_id: str | None) -> dict:
     }
 
 
+def _format_finding_brief(file_obj: dict, scan_id: str | None) -> dict:
+    risk = file_obj.get("risk") or {}
+    findings = []
+    for finding in (file_obj.get("findings") or [])[:3]:
+        if not isinstance(finding, dict):
+            continue
+        findings.append(
+            {
+                "type": finding.get("type"),
+                "risk": finding.get("risk"),
+                "count": finding.get("count"),
+            }
+        )
+    return {
+        "scan_id": scan_id,
+        "path": _safe_display_path(file_obj.get("path")),
+        "name": _safe_display_path(file_obj.get("name") or file_obj.get("path")),
+        "severity": risk.get("level"),
+        "risk_score": risk.get("score"),
+        "findings": findings,
+    }
+
+
 def _result(tool_name: str, payload: Any, sources: list[SourceRef]) -> ToolResult:
     content = truncate_text(to_json_text(payload), MAX_TOKENS_PER_TOOL_RESULT, max(0, len(sources) - DEFAULT_LIMIT))
     return ToolResult(tool_name=tool_name, content=content, sources=sources, token_count=estimate_tokens(content))
@@ -121,6 +147,29 @@ def role_filter(tool_result: ToolResult, role: str) -> ToolResult:
         content = {"summary": tool_result.content}
     if isinstance(content, dict):
         content["viewer_notice"] = "Detailed sensitive evidence is limited for viewer role."
+        if tool_result.tool_name == "get_findings_by_severity":
+            if isinstance(content.get("results"), list):
+                content["results"] = [
+                    {
+                        "scan_id": item.get("scan_id"),
+                        "path": item.get("path"),
+                        "name": item.get("name"),
+                        "severity": item.get("severity"),
+                        "risk_score": item.get("risk_score"),
+                        "findings": [
+                            {
+                                "type": finding.get("type"),
+                                "risk": finding.get("risk"),
+                                "count": finding.get("count"),
+                            }
+                            for finding in (item.get("findings") or [])[:3]
+                            if isinstance(finding, dict)
+                        ],
+                    }
+                    for item in content["results"]
+                    if isinstance(item, dict)
+                ]
+            return _result(tool_result.tool_name, content, tool_result.sources)
         for key in ("results", "top_assets", "top_risks", "remediation_summary", "alerts", "events"):
             if isinstance(content.get(key), list):
                 content[key] = content[key][:VIEWER_MAX_SOURCES]
@@ -151,8 +200,8 @@ async def get_scan_history(principal: Principal, limit: int = 5) -> ToolResult:
     return _result("get_scan_history", payload, sources)
 
 
-async def get_scan_report(principal: Principal, scan_id: str) -> ToolResult:
-    report = _report_by_scan_id(principal, scan_id)
+async def get_scan_report(principal: Principal, scan_id: str | None = None) -> ToolResult:
+    report = _report_by_scan_id(principal, scan_id) if scan_id else _latest_report(principal)
     files = report.get("files", [])
     top = sorted(files, key=_risk_score, reverse=True)[:10]
     payload = {
@@ -164,7 +213,7 @@ async def get_scan_report(principal: Principal, scan_id: str) -> ToolResult:
     return _result("get_scan_report", payload, [_source(report.get("scan_id"), item) for item in top])
 
 
-async def search_findings(principal: Principal, query: str, severity: list[str] | None = None, scan_id: str | None = None) -> ToolResult:
+async def search_findings(principal: Principal, query: str, severity: list[str] | None = None, scan_id: str | None = None, limit: int = 10) -> ToolResult:
     reports = [_report_by_scan_id(principal, scan_id)] if scan_id else [_latest_report(principal)]
     severity_filter = {item.upper() for item in severity or [] if item.upper() in SEVERITIES}
     terms = [term.lower() for term in query.split() if len(term) > 1 and term.lower() not in {"show", "find", "risk", "risks"}]
@@ -178,14 +227,15 @@ async def search_findings(principal: Principal, query: str, severity: list[str] 
             score = _keyword_score(haystack, terms, file_obj)
             if score > _risk_score(file_obj) or not terms or severity_filter:
                 matches.append((score, file_obj, rid))
-    top = sorted(matches, key=lambda item: item[0], reverse=True)[:10]
+    safe_limit = max(1, min(int(limit or DEFAULT_LIMIT), 25))
+    top = sorted(matches, key=lambda item: item[0], reverse=True)[:safe_limit]
     if not top:
         raise NoEvidenceError("No matching DSPM findings were found.")
     payload = {"query": query, "result_type": "findings", "count": len(top), "results": [_format_file(file_obj, rid) for _, file_obj, rid in top]}
     return _result("search_findings", payload, [_source(rid, file_obj) for _, file_obj, rid in top])
 
 
-async def get_findings_by_severity(principal: Principal, severity: str) -> ToolResult:
+async def get_findings_by_severity(principal: Principal, severity: str, limit: int = 25) -> ToolResult:
     target = severity.upper()
     if target not in SEVERITIES:
         raise ToolError("Invalid severity.")
@@ -193,15 +243,18 @@ async def get_findings_by_severity(principal: Principal, severity: str) -> ToolR
     matches = [item for item in report.get("files", []) if _risk_level(item) == target]
     if not matches:
         raise NoEvidenceError(f"No {target} DSPM findings were found.")
+    safe_limit = max(1, min(int(limit or 25), 50))
+    top = sorted(matches, key=_risk_score, reverse=True)[:safe_limit]
     payload = {
         "scan_id": report.get("scan_id"),
         "result_type": f"{target.lower()}_findings",
         "severity": target,
         "count": len(matches),
-        "results": [_format_file(item, report.get("scan_id")) for item in matches],
+        "returned": len(top),
+        "results": [_format_finding_brief(item, report.get("scan_id")) for item in top],
         "note_codes": ["findings_files_not_separate_alert_objects"],
     }
-    return _result("get_findings_by_severity", payload, [_source(report.get("scan_id"), item) for item in matches])
+    return _result("get_findings_by_severity", payload, [_source(report.get("scan_id"), item) for item in top])
 
 
 async def get_high_risk_assets(principal: Principal, top_n: int = 10) -> ToolResult:
@@ -228,6 +281,79 @@ async def explain_risk_for_asset(principal: Principal, asset_id: str) -> ToolRes
         raise NoEvidenceError("The requested asset was not found in available DSPM data.")
     _, file_obj = sorted(candidates, key=lambda item: item[0], reverse=True)[0]
     return _result("explain_risk_for_asset", {"asset": _format_file(file_obj, report.get("scan_id"))}, [_source(report.get("scan_id"), file_obj)])
+
+
+async def get_finding_detail(principal: Principal, identifier: str, scan_id: str | None = None) -> ToolResult:
+    needle = _safe_display_path(identifier) or str(identifier or "").strip()
+    if not needle:
+        raise ToolError("finding identifier is required.")
+    report = _report_by_scan_id(principal, scan_id) if scan_id else _latest_report(principal)
+    for file_obj in report.get("files", []):
+        name = _safe_display_path(file_obj.get("name") or file_obj.get("path"))
+        path = _safe_display_path(file_obj.get("path"))
+        if needle in {name, path}:
+            payload = {"result_type": "finding_detail", "scan_id": report.get("scan_id"), "item": _format_file(file_obj, report.get("scan_id"))}
+            return _result("get_finding_detail", payload, [_source(report.get("scan_id"), file_obj)])
+    raise NoEvidenceError("The referenced finding was not found in the selected scan.")
+
+
+async def compare_scans(principal: Principal, limit: int = 2) -> ToolResult:
+    try:
+        payload = compare_recent_scans(principal, limit)
+    except Exception as exc:
+        raise NoEvidenceError(str(exc)) from exc
+    sources = [
+        SourceRef(type="scan", scan_id=payload.get("previous_scan_id")),
+        SourceRef(type="scan", scan_id=payload.get("latest_scan_id")),
+    ]
+    return _result("compare_scans", payload, sources)
+
+
+async def get_finding_history(principal: Principal, identifier: str | None = None) -> ToolResult:
+    try:
+        payload = finding_history(principal, identifier)
+    except Exception as exc:
+        raise NoEvidenceError(str(exc)) from exc
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    return _result(
+        "get_finding_history",
+        payload,
+        [SourceRef(type="finding", scan_id=payload.get("latest_scan_id"), path=item.get("name"), severity=item.get("severity"), risk_score=item.get("risk_score"))],
+    )
+
+
+async def get_remediation_status(principal: Principal, identifier: str | None = None) -> ToolResult:
+    try:
+        payload = remediation_status(principal, identifier)
+    except Exception as exc:
+        raise NoEvidenceError(str(exc)) from exc
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    return _result(
+        "get_remediation_status",
+        payload,
+        [SourceRef(type="finding", scan_id=payload.get("latest_scan_id"), path=item.get("name"), severity=item.get("severity"), risk_score=item.get("risk_score"))],
+    )
+
+
+async def get_severity_distribution(principal: Principal, scan_id: str | None = None) -> ToolResult:
+    try:
+        payload = severity_distribution(principal, scan_id)
+    except Exception as exc:
+        raise NoEvidenceError(str(exc)) from exc
+    return _result("get_severity_distribution", payload, [SourceRef(type="scan", scan_id=payload.get("scan_id"))])
+
+
+async def get_compliance_mapping(principal: Principal, identifier: str | None = None) -> ToolResult:
+    try:
+        payload = compliance_mapping(principal, identifier)
+    except Exception as exc:
+        raise NoEvidenceError(str(exc)) from exc
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    return _result(
+        "get_compliance_mapping",
+        payload,
+        [SourceRef(type="finding", scan_id=item.get("scan_id"), path=item.get("name"), severity=item.get("severity"), risk_score=item.get("risk_score"))],
+    )
 
 
 async def get_recent_alerts(principal: Principal, limit: int = 10) -> ToolResult:

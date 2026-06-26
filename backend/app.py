@@ -2,6 +2,7 @@
 
 import hmac
 import ipaddress
+import asyncio
 import os
 import platform
 import re
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from backend.alerts import evaluate_alerts
 from backend.copilot.router import router as copilot_router
+from backend.copilot.session_context import session_context_sweeper
 from backend.jobs import cancel_job, cleanup_jobs, create_job, create_scan_job, get_job
 from backend.security import (
     Principal,
@@ -120,6 +122,11 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 app.include_router(copilot_router)
+
+
+@app.on_event("startup")
+async def _start_copilot_session_sweeper() -> None:
+    asyncio.create_task(session_context_sweeper())
 
 
 @app.middleware("http")

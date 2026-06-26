@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import TYPE_CHECKING
 
 from backend.copilot.schemas import ToolResult
-from backend.security import Principal
+from backend.copilot.az_vocabulary import az_translation_quality_failed
+
+if TYPE_CHECKING:
+    from backend.security import Principal
 
 
 FALLBACK_ANSWER = "I cannot answer this from available DSPM data."
@@ -19,6 +23,12 @@ MARKDOWN_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*", re.MULTILINE)
 TOOLS_SOURCES_LINE_RE = re.compile(r"^\s*(Tools?|Sources?)\s*:\s*.*$", re.IGNORECASE | re.MULTILINE)
 GENERATED_FOOTER_RE = re.compile(r"^\s*Copilot response generated from available DSPM data\.\s*$", re.IGNORECASE | re.MULTILINE)
 BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
+MOJIBAKE_RE = re.compile(r"(Ã.|Ä.|Å.|É™|Æ.|â„¢|Â|ãƒ|Ãƒ|Ã„|Ã…|Ã‰|Ã†|Ã¢)")
+CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+MALFORMED_TOKEN_RE = re.compile(
+    r"(bilibilm|məcburüst|mÉ™cbur|sənabledar|sÉ™nabledar|ismariql|tapanamayacaq|cevaplay|veb\s+səhif|veb\s+sÉ™hif|mövqəli|mÃ¶vq|ticaret\s+tipi|qurulmalıq|mənimsiz|kifayet\s+etm)",
+    re.IGNORECASE,
+)
 ENGLISH_BOILERPLATE_FIXES = {
     "Tövsiyə": "Recommendation",
     "TÃ¶vsiyÉ™": "Recommendation",
@@ -71,7 +81,7 @@ def _normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text or "").strip()
 
 
-def validate_input(message: str, principal: Principal) -> None:
+def validate_input(message: str, principal: "Principal") -> None:
     del principal
     normalized = _normalize(message)
     if len(normalized) > MAX_INPUT_CHARS:
@@ -84,7 +94,7 @@ def validate_input(message: str, principal: Principal) -> None:
             raise GuardrailError("Prompt injection pattern detected.")
 
 
-def validate_output(answer: str, principal: Principal, tool_results: list[ToolResult]) -> str:
+def validate_output(answer: str, principal: "Principal", tool_results: list[ToolResult]) -> str:
     sanitized = _normalize(answer)
     if not sanitized:
         return FALLBACK_ANSWER
@@ -146,6 +156,32 @@ def has_wrong_language_boilerplate(answer: str, answer_language: str) -> bool:
     fixes = ENGLISH_BOILERPLATE_FIXES if answer_language == "en" else AZERBAIJANI_BOILERPLATE_FIXES if answer_language == "az" else {}
     lowered = (answer or "").lower()
     return any(wrong.lower() in lowered for wrong in fixes)
+
+
+def has_broken_encoding(answer: str) -> bool:
+    return bool(MOJIBAKE_RE.search(answer or ""))
+
+
+def has_unexpected_cjk(answer: str) -> bool:
+    return bool(CJK_RE.search(answer or ""))
+
+
+def has_malformed_tokens(answer: str) -> bool:
+    return bool(MALFORMED_TOKEN_RE.search(answer or ""))
+
+
+def is_bad_visible_answer(answer: str, answer_language: str) -> bool:
+    text = clean_answer_text(answer)
+    if not text:
+        return True
+    if answer_language == "az" and az_translation_quality_failed(text, ""):
+        return True
+    return (
+        has_wrong_language_boilerplate(text, answer_language)
+        or has_broken_encoding(text)
+        or has_unexpected_cjk(text)
+        or has_malformed_tokens(text)
+    )
 
 
 def _basename(path_text: str) -> str:

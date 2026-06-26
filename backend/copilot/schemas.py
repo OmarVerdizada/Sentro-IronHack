@@ -22,10 +22,12 @@ class SourceRef(BaseModel):
 class ChatResponse(BaseModel):
     answer: str | None
     intent: str | None = None
+    task_type: str | None = None
     language: Literal["en", "az", "unknown"] | None = None
     sources: list[SourceRef] = Field(default_factory=list)
     tools_used: list[str] = Field(default_factory=list)
     conversation_id: str
+    message_id: str | None = None
     artifact: dict | None = None
     session_context_summary: str | None = None
     error: dict | None = None
@@ -57,3 +59,11 @@ class IntentResult(BaseModel):
         "general",
     ]
     needs_scan_id: bool = False
+
+
+class FeedbackRequest(BaseModel):
+    message_id: str | None = None
+    conversation_id: str | None = None
+    rating: str | None = None
+    task_type: str | None = None
+    comment: str | None = None

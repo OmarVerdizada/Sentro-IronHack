@@ -11,7 +11,7 @@ import httpx
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b-instruct")
-OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "90"))
+OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "20"))
 OLLAMA_MAX_CONCURRENT = int(os.getenv("OLLAMA_MAX_CONCURRENT", "2"))
 _ollama_semaphore = asyncio.Semaphore(OLLAMA_MAX_CONCURRENT)
 
@@ -20,7 +20,7 @@ class LLMError(Exception):
     """Raised when the local model is unavailable or returns invalid data."""
 
 
-async def call_ollama(messages: list[dict[str, str]], json_mode: bool = False) -> str:
+async def call_ollama(messages: list[dict[str, str]], json_mode: bool = False, options: dict[str, Any] | None = None) -> str:
     payload: dict[str, Any] = {
         "model": OLLAMA_MODEL,
         "messages": messages,
@@ -28,13 +28,15 @@ async def call_ollama(messages: list[dict[str, str]], json_mode: bool = False) -
     }
     if json_mode:
         payload["format"] = "json"
+    if options:
+        payload["options"] = options
 
     async with _ollama_semaphore:
         try:
             async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
                 response = await client.post(f"{OLLAMA_HOST}/api/chat", json=payload)
                 response.raise_for_status()
-        except httpx.HTTPError as exc:
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
             raise LLMError("Local Ollama model is unavailable.") from exc
 
     try:
@@ -63,7 +65,7 @@ async def stream_ollama(messages: list[dict[str, str]]) -> AsyncIterator[str]:
                             yield content
                         if chunk.get("done") is True:
                             break
-        except httpx.HTTPError as exc:
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
             raise LLMError("Local Ollama streaming is unavailable.") from exc
 
 

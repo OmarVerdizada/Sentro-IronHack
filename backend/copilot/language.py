@@ -5,6 +5,9 @@ import unicodedata
 from dataclasses import asdict, dataclass
 from typing import Literal
 
+from backend.copilot.language_detector import detect_language as detect_supported_language
+from backend.copilot.language_detector import normalize_for_language_detection
+
 
 LanguageCode = Literal["en", "az", "unknown"]
 IntentName = Literal["dspm_query", "small_talk", "capability_help", "complaint_or_misunderstanding", "follow_up", "report_export", "unclear"]
@@ -100,12 +103,15 @@ _EN_COMMAND_WORDS = {
     "find",
     "summarize",
     "summary",
+    "compare",
+    "comparison",
     "explain",
     "list",
     "top",
     "latest",
     "help",
     "what",
+    "where",
     "how",
 }
 
@@ -167,6 +173,15 @@ _EN_WORDS = {
     "secret",
     "permissions",
     "score",
+    "english",
+    "switch",
+    "compare",
+    "comparison",
+    "history",
+    "histories",
+    "timestamp",
+    "base",
+    "based",
 }
 
 _AZ_WORDS = {
@@ -228,6 +243,10 @@ _AZ_WORDS = {
     "pdf",
     "evvelki",
     "muqayise",
+    "dedim",
+    "ingilis",
+    "dilinde",
+    "danisaq",
 }
 
 _TECHNICAL_TERMS = {
@@ -262,6 +281,12 @@ _DSPM_PATTERNS = (
     "top files",
     "critical finding",
     "critical findings",
+    "critical alert",
+    "critical alerts",
+    "kritik tapinti",
+    "kritik tapintilar",
+    "tapinti",
+    "tapintilar",
     "latest alert",
     "latest alerts",
     "latest scan",
@@ -317,9 +342,19 @@ _CAPABILITY_PATTERNS = (
     "what can you do",
     "what can u do",
     "what do you do",
+    "can you speak azerbaijani",
+    "azerbaycan dilinde danisa bilirsen",
+    "azerbaycan dilinde danisirsan",
+    "azerbaycanca bilirsen",
     "help",
     "show commands",
     "how can you help",
+    "neler ede bilirsen",
+    "neler edebilersen",
+    "neler edebilirsen",
+    "ne ede bilirsen",
+    "ne edebilersen",
+    "ne edebilirsen",
     "sen ne ede bilirsen",
     "sen ne ede bilersen",
     "ne isler gore bilirsen",
@@ -335,6 +370,9 @@ _COMPLAINT_PATTERNS = (
     "you are not understanding me",
     "you do not understand me",
     "you don't understand me",
+    "are u dumb",
+    "are you dumb",
+    "what are you doing",
     "thats not what i meant",
     "that is not what i meant",
     "wrong answer",
@@ -342,6 +380,10 @@ _COMPLAINT_PATTERNS = (
     "sen dediklerimi yaxsi anlayabilmirsen",
     "mence sen dediklerimi yaxsi anlayabilmirsen",
     "dediklerimi yaxsi anlamirsan",
+    "bu nedir",
+    "ne danisirsan",
+    "basa dusmursen",
+    "anlamiram ne deyirsen",
     "bu cavab duzgun deyil",
 )
 
@@ -385,7 +427,10 @@ _UNCLEAR_PATTERNS = (
 
 
 def normalize_message(message: str) -> str:
-    text = unicodedata.normalize("NFKC", message or "").strip().lower()
+    # Repair mojibake before generic Unicode normalization. NFKC expands the
+    # trademark sign in common broken Azerbaijani text (É™) to "TM", which
+    # prevents the cp1252->utf-8 repair path from recovering ə.
+    text = normalize_for_language_detection((message or "").strip())
     for source, replacement in _MOJIBAKE_REPLACEMENTS:
         text = text.replace(source.lower(), replacement)
     text = text.translate(_AZ_TRANSLATION)
@@ -437,10 +482,15 @@ def detect_language_metadata(message: str) -> tuple[LanguageCode, float]:
     words = _tokens(message)
     if not words:
         return "unknown", 0.0
+    detector_language, detector_confidence = detect_supported_language(message)
 
     az_score = sum(1.0 for word in words if word in _AZ_WORDS)
     en_score = sum(1.0 for word in words if word in _EN_WORDS)
     az_score += 2.0 if _AZ_CHARS_RE.search(message or "") else 0.0
+    if detector_language == "az":
+        az_score += 3.0 * detector_confidence
+    elif detector_language == "en":
+        en_score += 2.5 * detector_confidence
 
     # Technical terms are allowed in Azerbaijani sentences and should not
     # overwhelm the command language.
@@ -454,6 +504,8 @@ def detect_language_metadata(message: str) -> tuple[LanguageCode, float]:
         az_score += 3.0
 
     if az_score <= 0 and en_score <= 0:
+        if detector_language in {"ru", "tr"}:
+            return "unknown", detector_confidence
         return "unknown", 0.25
 
     total = max(az_score + en_score, 1.0)
@@ -497,7 +549,8 @@ def detect_intent(message: str) -> tuple[IntentName, float, tuple[str, ...]]:
     dspm_terms = words & _TECHNICAL_TERMS
     if {"top", "files"} <= words or {"top", "file"} <= words:
         return "dspm_query", 0.86, ("top files",)
-    if dspm_terms and words & (_EN_COMMAND_WORDS | _AZ_COMMAND_WORDS | {"top", "latest", "son", "en"}):
+    number_words = {str(item) for item in range(1, 26)}
+    if dspm_terms and (words & (_EN_COMMAND_WORDS | _AZ_COMMAND_WORDS | {"top", "latest", "son", "en"}) or words & number_words):
         return "dspm_query", 0.74, tuple(sorted(dspm_terms))
     if normalized in _UNCLEAR_PATTERNS or len(words) <= 2:
         return "unclear", 0.72, tuple(hints)

@@ -1,14 +1,16 @@
 import os
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 
-_tmpdir = tempfile.TemporaryDirectory()
+_tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["DSPM_DB_PATH"] = os.path.join(_tmpdir.name, "dspm-test.sqlite")
 os.environ.setdefault("DSPM_DEV_ADMIN_PASSWORD", "admin123")
+os.environ.setdefault("COPILOT_PLANNER_TIMEOUT", "0.1")
 
 try:
     from fastapi.testclient import TestClient  # noqa: E402
@@ -18,15 +20,23 @@ except ModuleNotFoundError:
     TestClient = None
     HAS_FASTAPI = False
 
-from backend.store import create_tenant, create_user, read_scan_history, save_scan_history  # noqa: E402
+from backend.store import create_tenant, create_user, read_audit_log, read_scan_history, save_scan_history  # noqa: E402
+from backend.copilot.az_canned import get_canned_response  # noqa: E402
+from backend.copilot.az_vocabulary import apply_az_corrections, az_quality_failed, az_translation_quality_failed  # noqa: E402
+from backend.copilot.guardrails import has_broken_encoding, has_malformed_tokens, has_unexpected_cjk, is_bad_visible_answer  # noqa: E402
 from backend.copilot.language import analyze_message, detect_language, is_dspm_question  # noqa: E402
+from backend.copilot.language_detector import detect_language as detect_supported_language  # noqa: E402
+from backend.copilot.planner import heuristic_plan, plan_request  # noqa: E402
+from backend.copilot.translator import LANGUAGE_CAPABILITY_EN, deterministic_az_translation, translate_to_azerbaijani  # noqa: E402
 
 if HAS_FASTAPI:
     from backend.app import app  # noqa: E402
+    from backend.copilot import service as copilot_service  # noqa: E402
+    from backend.copilot.artifacts import artifact_file  # noqa: E402
     from backend.copilot.guardrails import FALLBACK_ANSWER  # noqa: E402
     from backend.copilot.llm_client import LLMError  # noqa: E402
     from backend.copilot.schemas import ToolResult  # noqa: E402
-    from backend.copilot.session_context import load_session_context  # noqa: E402
+    from backend.copilot.session_context import _context_path, load_session_context, save_session_context, sweep_expired_session_contexts  # noqa: E402
     from backend.copilot.tools import tenant_has_scan_data  # noqa: E402
     from backend.security import Principal, create_token, hash_password  # noqa: E402
 else:
@@ -89,6 +99,76 @@ class CopilotMvpTests(unittest.TestCase):
                 ],
             },
         )
+
+    def _save_multi_critical_report(self, tenant_id: str, scan_id: str, count: int = 8) -> None:
+        files = []
+        for index in range(1, count + 1):
+            files.append(
+                {
+                    "path": f"C:/Sensitive/release_secret_data_{index:03d}.yaml",
+                    "name": f"release_secret_data_{index:03d}.yaml",
+                    "source": "local",
+                    "findings": [
+                        {
+                            "type": "private cryptographic key",
+                            "risk": "CRITICAL",
+                            "description": "Private key material detected",
+                            "count": 1,
+                        }
+                    ],
+                    "permissions": {"score": 20, "issues": ["Public link"]},
+                    "risk": {
+                        "score": 100 - index,
+                        "level": "CRITICAL",
+                        "reasons": ["Private key material detected"],
+                        "dlp_recommendations": ["Rotate exposed key"],
+                        "remediation": {"actions": ["Revoke sharing", "Rotate key"]},
+                    },
+                }
+            )
+        save_scan_history(
+            tenant_id,
+            {
+                "scan_id": scan_id,
+                "timestamp": "2026-06-23T00:00:00+00:00",
+                "source": "local",
+                "summary": {"total_files": count, "critical": count, "high": 0, "medium": 0, "low": 0},
+                "files": files,
+            },
+        )
+
+    def _save_custom_scan(self, tenant_id: str, scan_id: str, files: list[dict]) -> None:
+        summary = {"total_files": len(files), "critical": 0, "high": 0, "medium": 0, "low": 0}
+        for item in files:
+            level = str((item.get("risk") or {}).get("level") or "LOW").lower()
+            if level in summary:
+                summary[level] += 1
+        save_scan_history(
+            tenant_id,
+            {
+                "scan_id": scan_id,
+                "timestamp": "2026-06-23T00:00:00+00:00",
+                "source": "local",
+                "summary": summary,
+                "files": files,
+            },
+        )
+
+    def _finding_file(self, name: str, level: str, score: int, risk_types: list[str]) -> dict:
+        return {
+            "path": f"C:/Sensitive/{name}",
+            "name": name,
+            "source": "local",
+            "findings": [{"type": risk_type, "risk": level, "description": f"{risk_type} detected", "count": 1} for risk_type in risk_types],
+            "permissions": {"score": 10, "issues": []},
+            "risk": {
+                "score": score,
+                "level": level,
+                "reasons": [f"{', '.join(risk_types)} detected"],
+                "dlp_recommendations": [],
+                "remediation": {"actions": ["Review access and remediate confirmed exposure"]},
+            },
+        }
 
     def test_copilot_health_endpoint_is_reachable_with_auth(self):
         self._create_user("health-viewer", "default")
@@ -156,7 +236,7 @@ class CopilotMvpTests(unittest.TestCase):
         self.assertNotIn("C:\\Users\\", answer)
         self.assertNotIn("Copilot response generated", answer)
         self.assertFalse(any(line.startswith("#") for line in answer.splitlines()))
-        self.assertEqual(data["tools_used"], ["search_findings", "get_findings_by_severity"])
+        self.assertEqual(data["tools_used"], ["get_findings_by_severity"])
         self.assertEqual(data["sources"][0]["path"], "release_secret_data_008.yaml")
 
     def test_english_dspm_query_forces_english_prompt_and_uses_tools(self):
@@ -172,18 +252,112 @@ class CopilotMvpTests(unittest.TestCase):
     def test_top_critical_alert_routes_to_alert_tool(self):
         self._create_user("alert-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('alert-viewer')}"}
-        tool_result = ToolResult(tool_name="get_recent_alerts", content='{"alerts":[{"severity":"CRITICAL"}]}', sources=[])
+        tool_result = ToolResult(tool_name="get_recent_alerts", content='{"alerts":[{"severity":"CRITICAL"}]}', sources=[], token_count=1)
         with patch("backend.copilot.service.execute_tools", return_value=[tool_result]) as execute_tools, patch("backend.copilot.service.call_ollama", return_value="1 critical alert found."):
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me top 5 critical alert"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["tools_used"], ["get_recent_alerts"])
         self.assertEqual(execute_tools.call_args.args[0].intent, "alert_summary")
 
+    def test_critical_alert_request_uses_latest_scan_findings_not_generic_alert_rows(self):
+        tenant_id = "critical-findings"
+        username = "critical-findings-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-critical-findings", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        planner_response = json.dumps(
+            {
+                "language": "en",
+                "intent": "critical_findings",
+                "task_type": "list",
+                "source": "latest_scan",
+                "target_reference": None,
+                "target_index": None,
+                "requested_limit": 5,
+                "requires_evidence": True,
+                "requires_llm_final_answer": False,
+                "requires_artifact": False,
+                "confidence": 0.9,
+                "reason": "List critical findings from latest scan.",
+            }
+        )
+        with patch("backend.copilot.planner.call_ollama", return_value=planner_response) as planner_call, patch("backend.copilot.service.call_ollama") as call_ollama:
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me 5 critical alerts base on last scan"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("scan-critical-findings", data["answer"])
+        self.assertIn("Total critical findings/files: 8", data["answer"])
+        self.assertIn("Showing 5", data["answer"])
+        self.assertIn("release_secret_data_001.yaml", data["answer"])
+        self.assertNotIn("release_secret_data_006.yaml", data["answer"])
+        self.assertIn("get_findings_by_severity", data["tools_used"])
+        planner_call.assert_called()
+        call_ollama.assert_not_called()
+
+    def test_eight_critical_alert_request_returns_eight_findings(self):
+        tenant_id = "critical-eight"
+        username = "critical-eight-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-critical-eight", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "8 critical alert"})
+        self.assertEqual(response.status_code, 200)
+        answer = response.json()["answer"]
+        self.assertIn("Showing 8", answer)
+        self.assertIn("release_secret_data_008.yaml", answer)
+
+    def test_limit_correction_reuses_previous_critical_context(self):
+        tenant_id = "critical-correction"
+        username = "critical-correction-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-critical-correction", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me 4 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        second = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": first.json()["conversation_id"], "message": "5 not 4"},
+        )
+        self.assertEqual(second.status_code, 200)
+        answer = second.json()["answer"]
+        self.assertIn("Showing 5", answer)
+        self.assertIn("release_secret_data_005.yaml", answer)
+
+    def test_complaint_after_critical_context_repairs_instead_of_clarifying(self):
+        tenant_id = "critical-complaint"
+        username = "critical-complaint-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-critical-complaint", count=6)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me 5 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        second = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": first.json()["conversation_id"], "message": "are u dumb?"},
+        )
+        self.assertEqual(second.status_code, 200)
+        answer = second.json()["answer"]
+        self.assertIn("You are right to be frustrated", answer)
+        self.assertIn("Showing 5", answer)
+        self.assertNotIn("What should I use as the context", answer)
+
     def test_azerbaijani_dspm_query_forces_azerbaijani_prompt_and_uses_tools(self):
         self._create_user("az-viewer", "default")
         self._save_report("default", "az-scan", r"C:\Data\release_secret_data_008.yaml", "HIGH")
         headers = {"Authorization": f"Bearer {self._token('az-viewer')}"}
-        with patch("backend.copilot.service.call_ollama", return_value="Ən riskli fayl tapıldı.\n1. release_secret_data_008.yaml"):
+        with patch(
+            "backend.copilot.service.call_ollama",
+            side_effect=[
+                "The riskiest file is release_secret_data_008.yaml.\n1. release_secret_data_008.yaml",
+                "Ən riskli fayl release_secret_data_008.yaml-dır.\n1. release_secret_data_008.yaml",
+            ],
+        ):
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Ən yüksək riskli faylları göstər"})
         self.assertEqual(response.status_code, 200)
         self.assertIn("riskli", response.json()["answer"])
@@ -207,7 +381,7 @@ class CopilotMvpTests(unittest.TestCase):
             "backend.copilot.service.call_ollama",
             side_effect=["Tövsiyə: Access-i yoxla.", "Recommended next step: review access."],
         ) as call_ollama:
-            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "What can you do"})
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "please explain your dashboard assistance briefly"})
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("Tövsiyə", response.json()["answer"])
         self.assertEqual(call_ollama.call_count, 2)
@@ -216,7 +390,13 @@ class CopilotMvpTests(unittest.TestCase):
     def test_azerbaijani_capability_question_calls_ollama_without_tools(self):
         self._create_user("az-help-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('az-help-viewer')}"}
-        with patch("backend.copilot.service.execute_tools") as execute_tools, patch("backend.copilot.service.call_ollama", return_value="Mən bu dashboarddakı DSPM məlumatlarını analiz etməyə kömək edirəm."):
+        with patch("backend.copilot.service.execute_tools") as execute_tools, patch(
+            "backend.copilot.service.call_ollama",
+            side_effect=[
+                "I can help analyze DSPM data in this dashboard.",
+                "Mən bu dashboarddakı DSPM məlumatlarını analiz etməyə kömək edirəm.",
+            ],
+        ):
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "umumi deyə bilərsən mənə sən nə işlər görə bilərsən?"})
         self.assertEqual(response.status_code, 200)
         self.assertIn("kömək", response.json()["answer"])
@@ -227,24 +407,213 @@ class CopilotMvpTests(unittest.TestCase):
     def test_small_talk_does_not_reuse_previous_dspm_context(self):
         self._create_user("smalltalk-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('smalltalk-viewer')}"}
-        with patch("backend.copilot.service.execute_tools") as execute_tools, patch("backend.copilot.service.call_ollama", return_value="Yaxşıyam, sağ ol."):
+        with patch("backend.copilot.service.execute_tools") as execute_tools, patch(
+            "backend.copilot.service.call_ollama",
+            side_effect=["I'm doing well, thanks.", "Yaxşıyam, sağ ol."],
+        ) as call_ollama:
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "özün necəsən"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["answer"], "Yaxşıyam, sağ ol.")
+        self.assertIn("Yaxşıyam, sağ ol", response.json()["answer"])
         self.assertEqual(response.json()["tools_used"], [])
         self.assertEqual(response.json()["sources"], [])
+        call_ollama.assert_not_called()
         execute_tools.assert_not_called()
 
     def test_complaint_does_not_reuse_previous_dspm_context(self):
         self._create_user("complaint-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('complaint-viewer')}"}
-        with patch("backend.copilot.service.execute_tools") as execute_tools, patch("backend.copilot.service.call_ollama", return_value="Haqlısan, əvvəlki cavab uyğun olmadı. Nəyi yoxlamağımı istəyirsən?"):
+        with patch("backend.copilot.service.execute_tools") as execute_tools, patch(
+            "backend.copilot.service.call_ollama",
+            side_effect=[
+                "You are right; the previous answer did not match. What should I check next?",
+                "Haqlısan, əvvəlki cavab uyğun olmadı. Nəyi yoxlamağımı istəyirsən?",
+                "Haqlısan, əvvəlki cavab uyğun olmadı. Nəyi yoxlamağımı istəyirsən?",
+            ],
+        ):
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "məncə sən dediklərimi yaxşı anlayabilmirsən"})
         self.assertEqual(response.status_code, 200)
         self.assertIn("Haqlısan", response.json()["answer"])
         self.assertEqual(response.json()["tools_used"], [])
         self.assertEqual(response.json()["sources"], [])
         execute_tools.assert_not_called()
+
+    def test_language_preference_switches_and_persists(self):
+        self._create_user("language-pref-viewer", "default")
+        headers = {"Authorization": f"Bearer {self._token('language-pref-viewer')}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "azərbaycan dilində danışa bilirsən?"})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["language"], "az")
+        self.assertIn("Bəli, Azərbaycan dilində cavab verə bilərəm", first.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="Sure, we can speak English."):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "gəl ingilis dilində danışaq"},
+            )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["language"], "en")
+        self.assertIn("English", second.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="I can help analyze DSPM scans and findings."):
+            third = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "what can u do"},
+            )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(third.json()["language"], "en")
+        self.assertIn("I can help", third.json()["answer"])
+
+        with patch(
+            "backend.copilot.service.call_ollama",
+            side_effect=["I will answer in Azerbaijani.", "Azərbaycanca cavab verəcəyəm."],
+        ):
+            fourth = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "azərbaycanca cavab ver"},
+            )
+        self.assertEqual(fourth.status_code, 200)
+        self.assertEqual(fourth.json()["language"], "az")
+        self.assertNotIn("previous", fourth.json()["answer"].lower())
+
+    def test_azerbaijani_language_pipeline_preserves_qa_flow(self):
+        tenant_id = "az-language-pipeline"
+        username = "az-language-pipeline-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-az-language", count=6)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "mənə son 5 kritik tapıntını göstər"})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["language"], "az")
+        self.assertIn("Yoxlanılan skan: scan-az-language", first.json()["answer"])
+        self.assertIn("release_secret_data_005.yaml", first.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", side_effect=LLMError("force deterministic selected answer")):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "release_secret_data_003.yaml haqqında geniş məlumat ver"},
+            )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["language"], "az")
+        self.assertEqual(second.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_003.yaml", second.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="Sure, we can speak English."):
+            third = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "gəl ingilis dilində danışaq"},
+            )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(third.json()["language"], "en")
+
+        with patch("backend.copilot.service.call_ollama", return_value="Number 2 is risky because it contains private_key material."):
+            fourth = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "give me details about the last critical alert"},
+            )
+        self.assertEqual(fourth.status_code, 200)
+        self.assertEqual(fourth.json()["language"], "en")
+        self.assertIn("release_secret_data_005.yaml", fourth.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", side_effect=["It is risky because it contains private_key material.", "Bu, private_key materialı saxladığı üçün risklidir."]):
+            fifth = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "azərbaycanca cavab ver"},
+            )
+        self.assertEqual(fifth.status_code, 200)
+        self.assertEqual(fifth.json()["language"], "az")
+
+
+    def test_short_azerbaijani_smalltalk_uses_canned_response_without_llm(self):
+        tenant_id = "az-canned-smalltalk"
+        username = "az-canned-smalltalk-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+
+        with patch("backend.copilot.service.call_ollama", side_effect=AssertionError("LLM should not be called")):
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "salam necəsən"})
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["language"], "az")
+        self.assertEqual(payload["task_type"], "small_talk")
+        self.assertEqual(payload["tools_used"], [])
+        self.assertIn("Salam!", payload["answer"])
+        self.assertNotIn("neqliyetim", payload["answer"].lower())
+        self.assertNotIn("qızıqlıq", payload["answer"].lower())
+
+    def test_current_message_language_wins_until_explicit_lock(self):
+        tenant_id = "language-lock-current-message"
+        username = "language-lock-current-message-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-language-lock", count=6)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+
+        first = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"message": "azərbaycan dilində danışa bilirsən?"},
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["language"], "az")
+        self.assertEqual(first.json()["task_type"], "capability_help")
+        conv_id = first.json()["conversation_id"]
+
+        second = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": conv_id, "message": "compare scan histories base on timestamp"},
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["language"], "en")
+        self.assertNotIn("Tövsiyə", second.json()["answer"])
+        self.assertNotIn("tapıldı", second.json()["answer"])
+
+        third = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": conv_id, "message": "azərbaycanca cavab ver"},
+        )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(third.json()["language"], "az")
+
+        fourth = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": conv_id, "message": "give me last 5 critical alerts"},
+        )
+        self.assertEqual(fourth.status_code, 200)
+        self.assertEqual(fourth.json()["language"], "az")
+        self.assertIn("kritik", fourth.json()["answer"].lower())
+        self.assertNotIn("Recommended next step", fourth.json()["answer"])
+
+        fifth = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": conv_id, "message": "gəl ingilis dilində danışaq"},
+        )
+        self.assertEqual(fifth.status_code, 200)
+        self.assertEqual(fifth.json()["language"], "en")
+
+        sixth = self.client.post(
+            "/api/v1/copilot/chat",
+            headers=headers,
+            json={"conversation_id": conv_id, "message": "give me last 5 critical alerts"},
+        )
+        self.assertEqual(sixth.status_code, 200)
+        self.assertEqual(sixth.json()["language"], "en")
+        self.assertIn("critical", sixth.json()["answer"].lower())
+        self.assertNotIn("Tövsiyə", sixth.json()["answer"])
 
 
     def test_english_followup_uses_current_session_context(self):
@@ -254,20 +623,21 @@ class CopilotMvpTests(unittest.TestCase):
         self._create_user(username, tenant_id)
         self._save_report(tenant_id, "followup-en-scan", r"C:\Sensitive\release_secret_data_008.yaml", "CRITICAL")
         headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
-        with patch("backend.copilot.service.call_ollama", return_value="1 critical alert found."):
-            first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me critical alerts"})
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me critical alerts"})
         self.assertEqual(first.status_code, 200)
         conv_id = first.json()["conversation_id"]
-        with patch("backend.copilot.service.execute_tools") as execute_tools:
+        with patch(
+            "backend.copilot.service.call_ollama",
+            return_value="Restrict access to this selected file and rotate the exposed secret.",
+        ):
             second = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": conv_id, "message": "what should I do now?"})
         self.assertEqual(second.status_code, 200)
         answer = second.json()["answer"]
-        self.assertIn("Based on", answer)
-        self.assertIn("Review access", answer)
+        self.assertIn("release_secret_data_008.yaml", answer)
+        self.assertIn("rotate", answer.lower())
         self.assertNotIn("What should I use as the context", answer)
         self.assertNotIn("TÃ¶vsiyÉ™", answer)
-        self.assertEqual(second.json()["tools_used"], [])
-        execute_tools.assert_not_called()
+        self.assertEqual(second.json()["tools_used"], ["get_finding_detail"])
 
     def test_azerbaijani_followup_uses_current_session_context(self):
         tenant_id = "followup-az"
@@ -276,22 +646,23 @@ class CopilotMvpTests(unittest.TestCase):
         self._create_user(username, tenant_id)
         self._save_report(tenant_id, "followup-az-scan", r"C:\Sensitive\release_secret_data_009.yaml", "CRITICAL")
         headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
-        with patch("backend.copilot.service.call_ollama", return_value="1 critical alert tapıldı."):
-            first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Critical alertləri göstər"})
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Critical alertləri göstər"})
         self.assertEqual(first.status_code, 200)
         conv_id = first.json()["conversation_id"]
         az_e = chr(0x0259)
         followup = f"indi n{az_e} etm{az_e}liy{az_e}m?"
-        with patch("backend.copilot.service.execute_tools") as execute_tools:
+        with patch(
+            "backend.copilot.service.call_ollama",
+            return_value="Bu seçilmiş finding üçün access-i məhdudlaşdır və təsdiqlənmiş secret dəyərini rotate et.",
+        ):
             second = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": conv_id, "message": followup})
         self.assertEqual(second.status_code, 200)
         answer = second.json()["answer"]
-        self.assertIn("ilk addımlar", answer)
-        self.assertIn("access", answer)
+        self.assertIn("release_secret_data_009.yaml", answer)
+        self.assertIn("rotate", answer)
         self.assertNotIn("What should I use as the context", answer)
         self.assertNotIn("Recommended next step", answer)
-        self.assertEqual(second.json()["tools_used"], [])
-        execute_tools.assert_not_called()
+        self.assertEqual(second.json()["tools_used"], ["get_finding_detail"])
 
     def test_followup_context_does_not_leak_between_conversations(self):
         tenant_id = "followup-isolation"
@@ -300,12 +671,176 @@ class CopilotMvpTests(unittest.TestCase):
         self._create_user(username, tenant_id)
         self._save_report(tenant_id, "followup-isolation-scan", r"C:\Sensitive\release_secret_data_010.yaml", "CRITICAL")
         headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
-        with patch("backend.copilot.service.call_ollama", return_value="1 critical alert found."):
-            first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me critical alerts"})
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me critical alerts"})
         self.assertEqual(first.status_code, 200)
         second = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "what should I do now?"})
         self.assertEqual(second.status_code, 200)
         self.assertIn("What should I use as the context", second.json()["answer"])
+
+    def test_details_about_last_critical_alert_resolves_last_shown_item(self):
+        tenant_id = "details-last"
+        username = "details-last-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-details-last", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alert"})
+        self.assertEqual(first.status_code, 200)
+        self.assertIn("Showing 5", first.json()["answer"])
+        with patch("backend.copilot.service.call_ollama", return_value="This selected finding contains private key material and public sharing risk."):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "give me details about last critical alert"},
+            )
+        self.assertEqual(second.status_code, 200)
+        data = second.json()
+        self.assertEqual(data["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_005.yaml", data["answer"])
+        self.assertNotIn("release_secret_data_001.yaml", data["answer"])
+
+    def test_filename_details_request_resolves_explicit_file_not_list(self):
+        tenant_id = "details-filename"
+        username = "details-filename-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-details-filename", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        with patch("backend.copilot.service.call_ollama", return_value="Details for the selected file: it contains private key material and JWT exposure."):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={
+                    "conversation_id": first.json()["conversation_id"],
+                    "message": "give me information about release_secret_data_008.yaml critical alert",
+                },
+            )
+        self.assertEqual(second.status_code, 200)
+        data = second.json()
+        self.assertEqual(data["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_008.yaml", data["answer"])
+        self.assertNotIn("Scan checked:", data["answer"])
+        self.assertNotIn("2. project_plan", data["answer"])
+
+    def test_wide_information_about_last_critical_alert_resolves_item_five(self):
+        tenant_id = "details-wide-last"
+        username = "details-wide-last-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-details-wide-last", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        wide_answer = (
+            "Wide details: this selected finding contains private key material. "
+            "Impact: unauthorized access may be possible. "
+            "Recommended next steps: restrict access, rotate the key, and rescan."
+        )
+        with patch("backend.copilot.service.call_ollama", return_value=wide_answer):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={
+                    "conversation_id": first.json()["conversation_id"],
+                    "message": "no give me wide information about last critical alert",
+                },
+            )
+        self.assertEqual(second.status_code, 200)
+        data = second.json()
+        self.assertEqual(data["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_005.yaml", data["answer"])
+        self.assertIn("Impact", data["answer"])
+        self.assertIn("Recommended next steps", data["answer"])
+        self.assertNotIn("Scan checked:", data["answer"])
+
+    def test_exact_failed_conversation_routes_each_task_correctly(self):
+        tenant_id = "failed-conversation"
+        username = "failed-conversation-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-failed-conversation", count=12)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        self.assertIn("Showing 5", first.json()["answer"])
+        conv_id = first.json()["conversation_id"]
+
+        with patch("backend.copilot.service.call_ollama", return_value="The selected filename contains private key material and JWT exposure."):
+            filename_details = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": conv_id, "message": "give me information about release_secret_data_008.yaml critical alert"},
+            )
+        self.assertEqual(filename_details.status_code, 200)
+        self.assertEqual(filename_details.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_008.yaml", filename_details.json()["answer"])
+        self.assertNotIn("release_secret_data_005.yaml", filename_details.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="Wide details include impact and remediation for the selected last item."):
+            wide_last = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": conv_id, "message": "no give me wide information about last critical alert"},
+            )
+        self.assertEqual(wide_last.status_code, 200)
+        self.assertEqual(wide_last.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_005.yaml", wide_last.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="Recommended next steps: rotate the selected key and remove public sharing."):
+            remediation = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": conv_id, "message": "what u recommend for last critical alert"},
+            )
+        self.assertEqual(remediation.status_code, 200)
+        self.assertEqual(remediation.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_005.yaml", remediation.json()["answer"])
+
+        with patch("backend.copilot.service.call_ollama", return_value="Number 2 is risky because the selected file contains private key material."):
+            risk = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": conv_id, "message": "why is number 2 risky"},
+            )
+        self.assertEqual(risk.status_code, 200)
+        self.assertEqual(risk.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_002.yaml", risk.json()["answer"])
+
+        ten = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": conv_id, "message": "give me last 10 critical alerts"})
+        self.assertEqual(ten.status_code, 200)
+        self.assertIn("Showing 10", ten.json()["answer"])
+        self.assertIn("release_secret_data_010.yaml", ten.json()["answer"])
+
+    def test_numbered_followup_resolves_requested_item(self):
+        tenant_id = "details-numbered"
+        username = "details-numbered-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "scan-details-numbered", count=8)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alert"})
+        self.assertEqual(first.status_code, 200)
+        with patch("backend.copilot.service.call_ollama", return_value="The selected finding is risky because it contains private key material."):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "why is number 2 risky"},
+            )
+        self.assertEqual(second.status_code, 200)
+        data = second.json()
+        self.assertEqual(data["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_002.yaml", data["answer"])
+        with patch("backend.copilot.service.call_ollama", return_value="Rotate the selected key and remove public sharing."):
+            third = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "what should I do now?"},
+            )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(third.json()["tools_used"], ["get_finding_detail"])
+        self.assertIn("release_secret_data_002.yaml", third.json()["answer"])
 
     def test_session_context_is_sanitized(self):
         tenant_id = "context-sanitize"
@@ -324,6 +859,465 @@ class CopilotMvpTests(unittest.TestCase):
         self.assertNotIn(r"C:\Users", context_text)
         self.assertNotIn("password=", context_text.lower())
         self.assertIn("password_dump.txt", context_text)
+
+    def test_report_export_creates_artifact_metadata_and_download(self):
+        tenant_id = "artifact-tenant"
+        username = "artifact-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "artifact-scan", 3)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "export this as PDF"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        artifact = data.get("artifact")
+        self.assertIsInstance(artifact, dict)
+        self.assertEqual(artifact["type"], "pdf")
+        self.assertIn("/api/v1/copilot/artifacts/", artifact["download_url"])
+        self.assertNotIn("C:\\", data["answer"])
+        download = self.client.get(artifact["download_url"], headers=headers)
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download.headers["content-type"], "application/pdf")
+        self.assertTrue(download.content.startswith(b"%PDF"))
+
+    def test_export_without_report_does_not_fake_pdf(self):
+        tenant_id = "artifact-empty"
+        username = "artifact-empty-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "export this as PDF"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIsNone(data.get("artifact"))
+        self.assertIn("could not create", data["answer"].lower())
+        self.assertNotIn("download:", data["answer"].lower())
+
+    def test_where_is_pdf_returns_existing_artifact_metadata(self):
+        tenant_id = "artifact-lookup"
+        username = "artifact-lookup-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "artifact-lookup-scan", 2)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "export this as PDF"})
+        conv_id = first.json()["conversation_id"]
+        second = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": conv_id, "message": "where is pdf?"})
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["artifact"]["artifact_id"], first.json()["artifact"]["artifact_id"])
+        self.assertIn(first.json()["artifact"]["download_url"], second.json()["answer"])
+
+    def test_artifact_download_blocks_bad_ids_and_hides_paths(self):
+        tenant_id = "artifact-route"
+        username = "artifact-route-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "artifact-route-scan", 1)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "export this as PDF"})
+        artifact_id = response.json()["artifact"]["artifact_id"]
+        principal = Principal(username, "viewer", tenant_id)
+        stored = artifact_file(principal, artifact_id)
+        self.assertIsNotNone(stored)
+        bad = self.client.get("/api/v1/copilot/artifacts/not-a-valid-id", headers=headers)
+        self.assertEqual(bad.status_code, 404)
+        self.assertNotIn(str(stored[0]), response.json()["answer"])
+
+    def test_list_task_survives_ollama_failure(self):
+        tenant_id = "ollama-list"
+        username = "ollama-list-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "ollama-list-scan", 5)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        with patch("backend.copilot.service.call_ollama", side_effect=LLMError("offline")):
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 5 critical alerts"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Total critical findings/files", response.json()["answer"])
+        self.assertEqual(response.json()["tools_used"], ["get_findings_by_severity"])
+
+    def test_details_task_returns_raw_evidence_when_model_fails(self):
+        tenant_id = "ollama-detail"
+        username = "ollama-detail-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "ollama-detail-scan", 3)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 3 critical alerts"})
+        with patch("backend.copilot.service.call_ollama", side_effect=LLMError("offline")):
+            second = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": first.json()["conversation_id"], "message": "why is number 2 risky"},
+            )
+        self.assertEqual(second.status_code, 200)
+        self.assertIn("Model temporarily unavailable", second.json()["answer"])
+        self.assertIn("release_secret_data_002.yaml", second.json()["answer"])
+        self.assertIsNone(second.json().get("error"))
+
+    def test_pure_chat_model_failure_is_graceful(self):
+        tenant_id = "ollama-general"
+        username = "ollama-general-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        with patch("backend.copilot.service.call_ollama", side_effect=LLMError("offline")):
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "please explain this assistant briefly"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("local AI model is temporarily unavailable", response.json()["answer"])
+        self.assertIsNone(response.json().get("error"))
+
+    def test_session_ttl_active_and_expired_contexts(self):
+        tenant_id = "ttl-tenant"
+        username = "ttl-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        principal = Principal(username, "viewer", tenant_id)
+        active = {"tenant_id": tenant_id, "user_id": username, "conversation_id": "ttl-active", "updated_at": "2999-01-01T00:00:00+00:00"}
+        asyncio.run(save_session_context(principal, "ttl-active", active))
+        self.assertIsNotNone(asyncio.run(load_session_context(principal, "ttl-active")))
+        expired_path = _context_path(principal, "ttl-expired")
+        expired_path.parent.mkdir(parents=True, exist_ok=True)
+        expired_path.write_text(
+            json.dumps({"tenant_id": tenant_id, "user_id": username, "conversation_id": "ttl-expired", "last_active": "2000-01-01T00:00:00+00:00"}),
+            encoding="utf-8",
+        )
+        self.assertIsNone(asyncio.run(load_session_context(principal, "ttl-expired")))
+        self.assertFalse(expired_path.exists())
+
+    def test_session_sweep_removes_only_expired_sessions(self):
+        tenant_id = "sweep-tenant"
+        username = "sweep-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        principal = Principal(username, "viewer", tenant_id)
+        active_path = _context_path(principal, "sweep-active")
+        expired_path = _context_path(principal, "sweep-expired")
+        active_path.parent.mkdir(parents=True, exist_ok=True)
+        active_path.write_text(json.dumps({"tenant_id": tenant_id, "user_id": username, "last_active": "2999-01-01T00:00:00+00:00"}), encoding="utf-8")
+        expired_path.write_text(json.dumps({"tenant_id": tenant_id, "user_id": username, "last_active": "2000-01-01T00:00:00+00:00"}), encoding="utf-8")
+        removed = asyncio.run(sweep_expired_session_contexts())
+        self.assertGreaterEqual(removed, 1)
+        self.assertTrue(active_path.exists())
+        self.assertFalse(expired_path.exists())
+
+    def test_session_locks_are_per_conversation_and_release(self):
+        async def scenario() -> None:
+            principal = Principal("lock-user", "viewer", "lock-tenant")
+            first = await copilot_service._get_session_lock(principal, "same-conv")
+            second = await copilot_service._get_session_lock(principal, "same-conv")
+            other = await copilot_service._get_session_lock(principal, "other-conv")
+            self.assertIs(first, second)
+            self.assertIsNot(first, other)
+            await first.acquire()
+            acquired = False
+
+            async def waiter() -> None:
+                nonlocal acquired
+                async with second:
+                    acquired = True
+
+            task = asyncio.create_task(waiter())
+            await asyncio.sleep(0.01)
+            self.assertFalse(acquired)
+            first.release()
+            await asyncio.wait_for(task, timeout=1)
+            self.assertTrue(acquired)
+            try:
+                async with first:
+                    raise RuntimeError("forced")
+            except RuntimeError:
+                pass
+            await asyncio.wait_for(first.acquire(), timeout=1)
+            first.release()
+
+        asyncio.run(scenario())
+
+    def test_scan_comparison_maps_and_computes_deterministic_counts(self):
+        tenant_id = "scan-compare"
+        username = "scan-compare-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(
+            tenant_id,
+            "scan-prev",
+            [
+                self._finding_file("recurring-key.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("resolved-card.json", "HIGH", 80, ["payment_card"]),
+            ],
+        )
+        self._save_custom_scan(
+            tenant_id,
+            "scan-latest",
+            [
+                self._finding_file("recurring-key.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("new-pii.json", "CRITICAL", 91, ["pii"]),
+                self._finding_file("new-high.txt", "HIGH", 75, ["api_key"]),
+            ],
+        )
+        plan = asyncio.run(plan_request("compare last 2 scans", None))
+        self.assertEqual(plan.task_type, "scan_comparison")
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        with patch("backend.copilot.service.call_ollama") as call_ollama:
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "compare last 2 scans"})
+        self.assertEqual(response.status_code, 200)
+        answer = response.json()["answer"]
+        self.assertIn("Latest scan: scan-latest", answer)
+        self.assertIn("Previous scan: scan-prev", answer)
+        self.assertIn("New findings: 2", answer)
+        self.assertIn("Resolved findings: 1", answer)
+        self.assertIn("Recurring findings: 1", answer)
+        self.assertIn("New critical findings: 1", answer)
+        self.assertEqual(response.json()["tools_used"], ["compare_scans"])
+        call_ollama.assert_not_called()
+
+    def test_finding_history_includes_new_and_recurring_evidence(self):
+        tenant_id = "finding-history"
+        username = "finding-history-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(tenant_id, "history-prev", [self._finding_file("recurring-key.yaml", "CRITICAL", 95, ["private_key"])])
+        self._save_custom_scan(
+            tenant_id,
+            "history-latest",
+            [
+                self._finding_file("recurring-key.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("new-pii.json", "CRITICAL", 91, ["pii"]),
+            ],
+        )
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        recurring = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "has recurring-key.yaml appeared before?"})
+        self.assertEqual(recurring.status_code, 200)
+        self.assertIn("recurring since history-prev", recurring.json()["answer"])
+        self.assertIn("Evidence:", recurring.json()["answer"])
+        new = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "is new-pii.json a new finding?"})
+        self.assertEqual(new.status_code, 200)
+        self.assertIn("appears to be a new finding", new.json()["answer"])
+        self.assertIn("Previous scan IDs: none", new.json()["answer"])
+        self.assertEqual(new.json()["tools_used"], ["get_finding_history"])
+
+    def test_new_finding_followup_resolves_selected_finding(self):
+        tenant_id = "finding-history-followup"
+        username = "finding-history-followup-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(tenant_id, "fh-prev", [self._finding_file("release_secret_data_001.yaml", "CRITICAL", 95, ["private_key"])])
+        self._save_custom_scan(
+            tenant_id,
+            "fh-latest",
+            [
+                self._finding_file("release_secret_data_001.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("release_secret_data_002.yaml", "CRITICAL", 94, ["jwt"]),
+            ],
+        )
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 2 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        second = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": first.json()["conversation_id"], "message": "is this a new finding?"})
+        self.assertEqual(second.status_code, 200)
+        self.assertIn("appears to be a new finding", second.json()["answer"])
+        self.assertIn("release_secret_data_002.yaml", second.json()["answer"])
+
+    def test_remediation_status_still_present_possibly_remediated_and_insufficient(self):
+        tenant_id = "remediation-status"
+        username = "remediation-status-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(
+            tenant_id,
+            "rem-prev",
+            [
+                self._finding_file("still-key.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("gone-key.yaml", "CRITICAL", 94, ["private_key"]),
+            ],
+        )
+        self._save_custom_scan(tenant_id, "rem-latest", [self._finding_file("still-key.yaml", "CRITICAL", 95, ["private_key"])])
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        still = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "is still-key.yaml still present?"})
+        self.assertEqual(still.status_code, 200)
+        self.assertIn("still present in the latest scan", still.json()["answer"])
+        gone = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "did we fix gone-key.yaml?"})
+        self.assertEqual(gone.status_code, 200)
+        self.assertIn("may have been remediated", gone.json()["answer"])
+
+        tenant2 = "remediation-status-empty"
+        user2 = "remediation-status-empty-viewer"
+        self._create_tenant(tenant2)
+        self._create_user(user2, tenant2)
+        self._save_custom_scan(tenant2, "only-scan", [self._finding_file("one-key.yaml", "CRITICAL", 95, ["private_key"])])
+        headers2 = {"Authorization": f"Bearer {self._token(user2, tenant_id=tenant2)}"}
+        insufficient = self.client.post("/api/v1/copilot/chat", headers=headers2, json={"message": "did we fix one-key.yaml?"})
+        self.assertEqual(insufficient.status_code, 200)
+        self.assertEqual(insufficient.json()["answer"], FALLBACK_ANSWER)
+
+    def test_severity_distribution_returns_latest_scan_counts(self):
+        tenant_id = "severity-distribution"
+        username = "severity-distribution-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(
+            tenant_id,
+            "severity-latest",
+            [
+                self._finding_file("critical-a.yaml", "CRITICAL", 95, ["private_key"]),
+                self._finding_file("critical-b.json", "CRITICAL", 92, ["jwt"]),
+                self._finding_file("high-a.txt", "HIGH", 80, ["api_key"]),
+                self._finding_file("medium-a.txt", "MEDIUM", 50, ["pii"]),
+            ],
+        )
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        with patch("backend.copilot.service.call_ollama") as call_ollama:
+            response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "how many high vs critical?"})
+        self.assertEqual(response.status_code, 200)
+        answer = response.json()["answer"]
+        self.assertIn("- CRITICAL: 2", answer)
+        self.assertIn("- HIGH: 1", answer)
+        self.assertIn("- MEDIUM: 1", answer)
+        self.assertEqual(response.json()["tools_used"], ["get_severity_distribution"])
+        call_ollama.assert_not_called()
+
+    def test_compliance_mapping_is_cautious_and_evidence_based(self):
+        tenant_id = "compliance-map"
+        username = "compliance-map-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_custom_scan(
+            tenant_id,
+            "compliance-latest",
+            [
+                self._finding_file("gdpr-pii.json", "CRITICAL", 91, ["pii"]),
+                self._finding_file("key-token.yaml", "CRITICAL", 95, ["private_key", "jwt"]),
+            ],
+        )
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        gdpr = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "does gdpr-pii.json violate GDPR?"})
+        self.assertEqual(gdpr.status_code, 200)
+        self.assertIn("may indicate compliance risk", gdpr.json()["answer"])
+        self.assertIn("GDPR Art. 5", gdpr.json()["answer"])
+        self.assertIn("Evidence:", gdpr.json()["answer"])
+        self.assertNotIn("is a legal violation", gdpr.json()["answer"])
+        iso = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "which compliance frameworks are affected for key-token.yaml?"})
+        self.assertEqual(iso.status_code, 200)
+        self.assertIn("ISO 27001", iso.json()["answer"])
+        self.assertIn("SOC 2 Security", iso.json()["answer"])
+        self.assertNotIn("GDPR Art. 5", iso.json()["answer"])
+
+    def test_feedback_endpoint_accepts_valid_ratings_and_logs(self):
+        tenant_id = "feedback-tenant"
+        username = "feedback-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        response = self.client.post(
+            "/api/v1/copilot/feedback",
+            headers=headers,
+            json={"message_id": "msg-test", "conversation_id": "conv-test", "rating": "up", "task_type": "critical_finding_details", "comment": "good"},
+        )
+        self.assertEqual(response.status_code, 200)
+        events = read_audit_log(tenant_id, limit=20)
+        self.assertTrue(any(event.get("action") == "copilot.feedback" and event.get("detail", {}).get("rating") == "up" for event in events))
+
+    def test_feedback_endpoint_rejects_invalid_rating_and_missing_message_id(self):
+        tenant_id = "feedback-invalid"
+        username = "feedback-invalid-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        invalid = self.client.post("/api/v1/copilot/feedback", headers=headers, json={"message_id": "msg-test", "rating": "meh"})
+        self.assertEqual(invalid.status_code, 400)
+        missing = self.client.post("/api/v1/copilot/feedback", headers=headers, json={"rating": "down"})
+        self.assertEqual(missing.status_code, 400)
+
+    def test_plan_fixup_override_is_logged_without_raw_secret(self):
+        tenant_id = "plan-fixup"
+        username = "plan-fixup-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "fixup-scan", 3)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        provider_plan = json.dumps(
+            {
+                "language": "en",
+                "intent": "critical_findings",
+                "task_type": "critical_findings_list",
+                "source": "latest_scan",
+                "target_entity": None,
+                "target_reference": None,
+                "target_index": None,
+                "requested_limit": 5,
+                "detail_level": None,
+                "requires_evidence": True,
+                "requires_llm_final_answer": False,
+                "requires_artifact": False,
+                "confidence": 0.9,
+                "reason": "wrong provider plan",
+            }
+        )
+        with patch("backend.copilot.planner.call_ollama", return_value=provider_plan), patch("backend.copilot.service.call_ollama", return_value="Selected evidence explanation."):
+            response = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"message": "give me information about release_secret_data_001.yaml critical alert password=supersecret"},
+            )
+        self.assertEqual(response.status_code, 200)
+        events = read_audit_log(tenant_id, limit=50)
+        fixups = [event for event in events if event.get("action") == "copilot.plan_fixup"]
+        self.assertTrue(fixups)
+        detail = fixups[-1]["detail"]
+        self.assertEqual(detail.get("original_llm_task_type"), "critical_findings_list")
+        self.assertEqual(detail.get("fixed_task_type"), "critical_finding_details")
+        self.assertNotIn("supersecret", json.dumps(detail))
+
+    def test_details_remediation_and_risk_answers_include_structured_evidence(self):
+        tenant_id = "evidence-blocks"
+        username = "evidence-blocks-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "evidence-scan", 3)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+        first = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "give me last 3 critical alerts"})
+        self.assertEqual(first.status_code, 200)
+        conv_id = first.json()["conversation_id"]
+        for prompt in ("give me information about last critical alert", "what u recommend for last critical alert", "why is number 2 risky"):
+            with self.subTest(prompt=prompt):
+                with patch("backend.copilot.service.call_ollama", return_value="Grounded selected-item answer."):
+                    response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"conversation_id": conv_id, "message": prompt})
+                self.assertEqual(response.status_code, 200)
+                answer = response.json()["answer"]
+                self.assertIn("Evidence:", answer)
+                self.assertIn("- Scan ID: evidence-scan", answer)
+                self.assertIn("- Finding:", answer)
+                self.assertIn("- Severity: CRITICAL", answer)
+
+    def test_direct_detail_sets_current_item_for_remediation_followup(self):
+        tenant_id = "detail-followup"
+        username = "detail-followup-viewer"
+        self._create_tenant(tenant_id)
+        self._create_user(username, tenant_id)
+        self._save_multi_critical_report(tenant_id, "detail-followup-scan", 2)
+        headers = {"Authorization": f"Bearer {self._token(username, tenant_id=tenant_id)}"}
+
+        with patch("backend.copilot.service.call_ollama", return_value="Grounded selected-item answer."):
+            first = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"message": "give me information about release_secret_data_001.yaml critical alert"},
+            )
+        self.assertEqual(first.status_code, 200)
+        conv_id = first.json()["conversation_id"]
+
+        with patch("backend.copilot.service.call_ollama", return_value="Grounded remediation answer."):
+            followup = self.client.post(
+                "/api/v1/copilot/chat",
+                headers=headers,
+                json={"conversation_id": conv_id, "message": "what u recommend for last critical alert"},
+            )
+        self.assertEqual(followup.status_code, 200)
+        data = followup.json()
+        self.assertEqual(data["task_type"], "critical_finding_remediation")
+        self.assertIn("get_finding_detail", data["tools_used"])
+        self.assertIn("Evidence:", data["answer"])
+        self.assertNotIn("What should I use as the context", data["answer"])
 
 
 class CopilotFrontendStaticTests(unittest.TestCase):
@@ -356,6 +1350,13 @@ class CopilotFrontendStaticTests(unittest.TestCase):
         self.assertIn("toggleCopilotFullscreen", self.app_js)
         self.assertIn("copilotLauncher?.addEventListener", self.app_js)
         self.assertIn("resetCopilotMessages", self.app_js)
+
+    def test_copilot_feedback_controls_are_wired(self):
+        self.assertIn("sendCopilotFeedback", self.app_js)
+        self.assertIn("/api/v1/copilot/feedback", self.app_js)
+        self.assertIn("data-copilot-rating=\"up\"", self.app_js)
+        self.assertIn("data-copilot-rating=\"down\"", self.app_js)
+        self.assertIn(".copilot-feedback", self.css)
         self.assertIn("updateCopilotSendState", self.app_js)
         self.assertIn("requestSubmit", self.app_js)
         self.assertIn("textContent = content", self.app_js)
@@ -391,6 +1392,20 @@ class CopilotLanguageTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(detect_language(message), expected)
 
+    def test_language_detector_required_examples(self):
+        mojibake_question = "azərbaycan dilində danışa bilirsən?".encode("utf-8").decode("cp1252")
+        examples = {
+            mojibake_question: "az",
+            "mənə son 5 kritik tapıntını göstər": "az",
+            "son kritik tapintilar haqqinda melumat ver": "az",
+            "give me last 5 critical alerts": "en",
+            "release_secret_data_008.yaml": "unknown",
+        }
+        for message, expected in examples.items():
+            with self.subTest(message=message):
+                detected, _confidence = detect_supported_language(message)
+                self.assertEqual(detected, expected)
+
     def test_intent_detection_examples(self):
         examples = {
             "What can u do": ("capability_help", False),
@@ -412,8 +1427,11 @@ class CopilotLanguageTests(unittest.TestCase):
             "bunu PDF et": ("report_export", False),
             "Give me top 5 files": ("dspm_query", True),
             "Give me top 5 critical alert": ("dspm_query", True),
+            "mÉ™nÉ™ son 5 kritik tapÄ±ntÄ±nÄ± gÃ¶stÉ™r": ("dspm_query", True),
             "critical alertlərin sayın ver": ("dspm_query", True),
             "Ən yüksək riskli və ən son baş vermiş alertləri çıxart": ("dspm_query", True),
+            "8 critical alert": ("dspm_query", True),
+            "are u dumb?": ("complaint_or_misunderstanding", False),
         }
         for message, (intent, should_use_tools) in examples.items():
             with self.subTest(message=message):
@@ -439,6 +1457,211 @@ class CopilotLanguageTests(unittest.TestCase):
         self.assertEqual(detect_language(f"n{az_e}t{az_e}rs{az_e}n"), "az")
         self.assertEqual(analyze_message(f"n{az_e}t{az_e}rs{az_e}n").intent, "small_talk")
         self.assertEqual(analyze_message(f"nec{az_e}s{az_e}n").intent, "small_talk")
+
+
+class CopilotPlannerTests(unittest.TestCase):
+    def _context(self) -> dict:
+        return {
+            "last_result_type": "critical_findings_list",
+            "last_scan_id": "scan-planner",
+            "last_requested_limit": 5,
+            "last_total_count": 8,
+            "last_shown_items": [
+                {"index": index, "name": f"release_secret_data_{index:03d}.yaml", "safe_identifier": f"release_secret_data_{index:03d}.yaml"}
+                for index in range(1, 6)
+            ],
+            "last_item": {"index": 5, "name": "release_secret_data_005.yaml", "safe_identifier": "release_secret_data_005.yaml"},
+        }
+
+    def test_planner_task_type_examples(self):
+        examples = [
+            ("give me last 5 critical alerts", "critical_findings_list", 5, None, None, None),
+            (
+                "give me information about release_secret_data_008.yaml critical alert",
+                "critical_finding_details",
+                None,
+                "release_secret_data_008.yaml",
+                "explicit_filename",
+                None,
+            ),
+            (
+                "no give me wide information about last critical alert",
+                "critical_finding_details",
+                None,
+                None,
+                "last_shown_critical_finding",
+                "wide",
+            ),
+            ("what u recommend for last critical alert", "critical_finding_remediation", None, None, "last_shown_critical_finding", None),
+            ("why is number 2 risky", "critical_finding_risk_explanation", None, None, "shown_item_index", None),
+        ]
+        context = self._context()
+        for message, task_type, limit, entity, reference, detail_level in examples:
+            with self.subTest(message=message):
+                plan = heuristic_plan(message, analyze_message(message), context)
+                self.assertEqual(plan.task_type, task_type)
+                self.assertEqual(plan.requested_limit, limit)
+                self.assertEqual(plan.target_entity, entity)
+                self.assertEqual(plan.target_reference, reference)
+                self.assertEqual(plan.detail_level, detail_level)
+        number_plan = heuristic_plan("why is number 2 risky", analyze_message("why is number 2 risky"), context)
+        self.assertEqual(number_plan.target_index, 2)
+
+    def test_provider_plan_cannot_disable_evidence_for_obvious_dspm_task(self):
+        bad_provider_plan = json.dumps(
+            {
+                "language": "en",
+                "intent": "dspm_query",
+                "task_type": "critical_finding_details",
+                "source": "user",
+                "target_entity": "release_secret_data_008.yaml",
+                "target_reference": "explicit_filename",
+                "target_index": 2,
+                "requested_limit": None,
+                "detail_level": "wide",
+                "requires_evidence": False,
+                "requires_llm_final_answer": True,
+                "requires_artifact": False,
+                "confidence": 0.99,
+                "reason": "Bad provider plan with no evidence.",
+            }
+        )
+        with patch("backend.copilot.planner.call_ollama", return_value=bad_provider_plan):
+            plan = asyncio.run(plan_request("give me information about release_secret_data_008.yaml critical alert", self._context()))
+        self.assertEqual(plan.task_type, "critical_finding_details")
+        self.assertEqual(plan.source, "latest_scan_or_session")
+        self.assertEqual(plan.target_entity, "release_secret_data_008.yaml")
+        self.assertEqual(plan.target_reference, "explicit_filename")
+        self.assertIsNone(plan.target_index)
+        self.assertIsNone(plan.detail_level)
+        self.assertTrue(plan.requires_evidence)
+
+
+class CopilotGuardrailTests(unittest.TestCase):
+    def test_azerbaijani_translation_preserves_technical_terms(self):
+        english = (
+            "Scan checked: scan-123. Total critical findings/files: 2. Showing 2.\n\n"
+            "1. release_secret_data_008.yaml - severity CRITICAL, risk score 95, type private_key, jwt\n"
+            "2. config.json - severity HIGH, risk score 80, type api_key"
+        )
+        translated = asyncio.run(translate_to_azerbaijani(english))
+        self.assertIn("Yoxlanılan skan: scan-123", translated)
+        self.assertIn("release_secret_data_008.yaml", translated)
+        self.assertIn("CRITICAL", translated)
+        self.assertIn("private_key", translated)
+        self.assertIn("jwt", translated)
+        self.assertIn("1.", translated)
+        self.assertIn("2.", translated)
+        self.assertFalse(az_translation_quality_failed(translated, english))
+
+    def test_language_capability_deterministic_translation(self):
+        translated = deterministic_az_translation(LANGUAGE_CAPABILITY_EN)
+        self.assertIsNotNone(translated)
+        self.assertIn("Bəli, Azərbaycan dilində cavab verə bilərəm", translated)
+        self.assertIn("private_key", translated)
+
+    def test_azerbaijani_quality_gate_blocks_known_bad_output(self):
+        broken_examples = [
+            "Azərbaycan tilində necə danışıbsəm?",
+            "bilmək xox olacaq",
+            "previous röportlarda",
+            "sənabledar formada",
+            "məcbürüstdür",
+            "tapanamayacaq",
+        ]
+        for answer in broken_examples:
+            with self.subTest(answer=answer):
+                self.assertTrue(az_translation_quality_failed(answer, "English canonical answer."))
+
+    def test_bad_visible_answer_detection_blocks_corrupted_output(self):
+        self.assertTrue(has_broken_encoding("MÃ¶vcud mÉ™lumatlara É™sasÉ™n"))
+        self.assertTrue(has_unexpected_cjk("风险 scan cavabı"))
+        self.assertTrue(has_malformed_tokens("sənabledar formada bilibilmirəm"))
+        self.assertTrue(is_bad_visible_answer("Tövsiyə: Access-i yoxla.", "en"))
+        self.assertTrue(is_bad_visible_answer("Based on the provided evidence, review access.", "az"))
+
+    def test_az_quality_gate_returns_reasons_for_required_failures(self):
+        cases = [
+            ("previous rÃ¶portlarda", "broken_fragment"),
+            ("风险 scan cavabı", "unexpected_cjk"),
+            ("This is a long English sentence without Azerbaijani specific characters.", "no_azerbaijani_specific_chars"),
+            ("English canonical answer.", "identical_to_english"),
+            ("Bu cevap olaraq qaytarılır.", "turkish_russian_hybrid"),
+            ("Ä±smariqlÉ™nmiÅŸdur", "broken_fragment"),
+        ]
+        for text, reason in cases:
+            with self.subTest(text=text):
+                failed, actual = az_quality_failed(text, "English canonical answer.")
+                self.assertTrue(failed)
+                self.assertIn(reason, actual)
+
+    def test_good_azerbaijani_quality_passes(self):
+        failed, reason = az_quality_failed("Bu cavab mövcud DSPM məlumatına əsaslanır və private_key terminini saxlayır.", "This answer is based on DSPM data and keeps private_key.")
+        self.assertFalse(failed, reason)
+
+    def test_canned_responses_only_for_short_conversation(self):
+        salam = get_canned_response("salam", "az")
+        self.assertIsNotNone(salam)
+        self.assertIn("Salam!", salam)
+        self.assertNotIn("neqliyetim", salam.lower())
+
+        how_are_you = get_canned_response("necəsən", "az")
+        self.assertIsNotNone(how_are_you)
+        self.assertIn("Yaxşıyam", how_are_you)
+
+        capability_az = get_canned_response("nələr edəbilərsən", "az")
+        self.assertIsNotNone(capability_az)
+        self.assertIn("kömək edə bilərəm", capability_az)
+
+        capability_en = get_canned_response("what can you do", "en")
+        self.assertIsNotNone(capability_en)
+        self.assertIn("I can help you with", capability_en)
+
+        self.assertIsNone(get_canned_response("give me last 5 critical alerts", "en"))
+        self.assertIsNone(get_canned_response("son 5 kritik tapıntını göstər", "az"))
+        self.assertIsNone(get_canned_response("compare scan histories base on timestamp", "en"))
+
+    def test_azerbaijani_corrections_fix_observed_bad_words(self):
+        self.assertIn("tapıntı", apply_az_corrections("72 vuruları"))
+        self.assertIn("kritik", apply_az_corrections("Qızıqlıq tapıntılar: 72").lower())
+        self.assertNotIn("neqliyetim", apply_az_corrections("Salam! Neqliyetim burada bugün.").lower())
+        technical = apply_az_corrections("release_secret_data_008.yaml CRITICAL private_key jwt")
+        self.assertIn("release_secret_data_008.yaml", technical)
+        self.assertIn("CRITICAL", technical)
+        self.assertIn("private_key", technical)
+        self.assertIn("jwt", technical)
+
+    def test_az_quality_gate_blocks_observed_bad_fragments(self):
+        english = "English canonical answer."
+        for text in (
+            "Azərbaycan tilində necə danışıbsəm?",
+            "bilmək xox olacaq",
+            "previous röportlarda",
+            "Qızıqlıq vuruları: 72",
+            "中文 text",
+        ):
+            with self.subTest(text=text):
+                failed, reason = az_quality_failed(text, english)
+                self.assertTrue(failed, reason)
+
+    def test_translation_retry_then_english_fallback_with_notice(self):
+        calls = []
+
+        async def provider(messages, options=None):
+            calls.append(options or {})
+            return "previous rÃ¶portlarda"
+
+        translated = asyncio.run(translate_to_azerbaijani("Review release_secret_data_008.yaml with private_key and jwt.", provider=provider))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1].get("temperature"), 0.05)
+        self.assertIn("Azerbaijani output quality is currently unreliable", translated)
+        self.assertIn("release_secret_data_008.yaml", translated)
+        self.assertIn("private_key", translated)
+        self.assertIn("jwt", translated)
+
+    def test_good_visible_answer_detection_allows_technical_terms(self):
+        answer = "Latest scan scan-123 contains 5 critical findings/files. Review access for release_secret_data_001.yaml."
+        self.assertFalse(is_bad_visible_answer(answer, "en"))
 
 
 if __name__ == "__main__":

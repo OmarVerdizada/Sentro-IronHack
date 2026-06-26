@@ -21,7 +21,7 @@ INTENT_TOOL_MAP: dict[str, list[str]] = {
     "asset_risk": ["get_high_risk_assets", "explain_risk_for_asset"],
     "remediation_advice": ["generate_remediation_summary", "search_findings"],
     "audit_query": ["search_audit_events"],
-    "alert_summary": ["get_recent_alerts"],
+    "alert_summary": ["get_findings_by_severity", "get_recent_alerts"],
     "general": ["get_executive_dashboard"],
 }
 
@@ -36,7 +36,8 @@ LANGUAGE_GUARDS = {
 SYSTEM_ROLE = (
     "You are a DSPM AI Security Copilot inside an existing DSPM platform. "
     "Use the current user message metadata for language and intent. "
-    "Never inherit answer language from previous conversation turns. "
+    "Always produce the canonical internal answer in English. "
+    "Do not attempt direct Azerbaijani generation; a separate translation step handles final Azerbaijani output. "
     "Keep technical terms unchanged when helpful: "
     f"{TECHNICAL_TERMS}. "
     "No markdown headings. No debug footer. No raw HTML. Be concise."
@@ -60,11 +61,9 @@ Question:
 
 DSPM_ANSWER_PROMPT = """Answer the user using ONLY the DSPM context below.
 
-Answer language: {answer_language}
-You must answer only in this language.
-Do not mix languages.
-{language_guard}
-Ignore previous conversation language if it differs from the current user message.
+Canonical internal answer language: English.
+Answer only in English.
+Do not attempt Azerbaijani generation.
 Keep technical terms and filenames unchanged: {technical_terms}.
 No markdown headings. No markdown tables. No debug footer.
 Keep the answer concise, with at most {max_lines} lines.
@@ -91,11 +90,9 @@ Detected intent metadata:
 
 FOLLOWUP_ANSWER_PROMPT = """Answer a follow-up message inside the DSPM dashboard.
 
-Answer language: {answer_language}
-Answer only in this language.
-Do not mix languages.
-{language_guard}
-Do not use previous conversation language unless the current message is unclear.
+Canonical internal answer language: English.
+Answer only in English.
+Do not attempt Azerbaijani generation.
 Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
 No markdown headings. No debug footer.
 Be concise and practical.
@@ -114,13 +111,40 @@ If there is not enough context, return exactly:
 {question}
 """
 
+ITEM_ANSWER_PROMPT = """Answer the user's selected-finding request using ONLY the evidence below.
+
+Canonical internal answer language: English.
+Answer only in English.
+Do not attempt Azerbaijani generation.
+Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
+No markdown headings. No debug footer.
+Be concise and practical.
+
+The user is asking about one selected finding, not the full previous list.
+Do not repeat the previous list.
+Do not invent unavailable fields.
+If a field is unavailable, say it is unavailable.
+For remediation, mention private_key/JWT/token rotation only if those types appear in evidence.
+If task type contains ":wide", include finding/file name, severity, risk score,
+detected sensitive types, why it matters, possible impact, likely remediation,
+missing evidence if any, and recommended next steps.
+For risk explanation, focus on why the selected item is risky and its likely impact.
+
+Task type: {task_type}
+Target reference: {target_reference}
+
+[SELECTED FINDING EVIDENCE]
+{evidence}
+
+[CURRENT USER MESSAGE]
+{question}
+"""
+
 GENERAL_CHAT_PROMPT = """You are replying to a non-DSPM-data message inside a DSPM dashboard.
 
-Answer language: {answer_language}
-You must answer only in this language.
-Do not mix languages.
-{language_guard}
-Ignore previous conversation language if it differs from the current user message.
+Canonical internal answer language: English.
+Answer only in English.
+Do not attempt Azerbaijani generation.
 Keep technical terms unchanged when helpful: {technical_terms}.
 No markdown headings. No debug footer.
 Be concise and professional, with at most {max_lines} lines.
@@ -244,7 +268,7 @@ def build_answer_messages(question: str, context: str, history: str, metadata: L
                 language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
                 technical_terms=TECHNICAL_TERMS,
                 max_lines=metadata.style.max_lines_default,
-                fallback=fallback_answer(metadata.style.answer_language),
+                fallback=fallback_answer("en"),
                 metadata=_metadata_text(metadata),
                 context=context,
                 history=history,
@@ -263,8 +287,26 @@ def build_followup_answer_messages(question: str, session_context: str, metadata
                 answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
                 language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
                 technical_terms=TECHNICAL_TERMS,
-                fallback=fallback_answer(metadata.style.answer_language),
+                fallback=fallback_answer("en"),
                 session_context=session_context,
+                question=question,
+            ),
+        },
+    ]
+
+
+def build_item_answer_messages(question: str, evidence: str, metadata: LanguageIntent, task_type: str, target_reference: str | None) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": SYSTEM_ROLE},
+        {
+            "role": "user",
+            "content": ITEM_ANSWER_PROMPT.format(
+                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
+                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
+                technical_terms=TECHNICAL_TERMS,
+                task_type=task_type,
+                target_reference=target_reference or "selected item",
+                evidence=evidence,
                 question=question,
             ),
         },
