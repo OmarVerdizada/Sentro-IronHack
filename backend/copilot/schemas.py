@@ -59,11 +59,3 @@ class IntentResult(BaseModel):
         "general",
     ]
     needs_scan_id: bool = False
-
-
-class FeedbackRequest(BaseModel):
-    message_id: str | None = None
-    conversation_id: str | None = None
-    rating: str | None = None
-    task_type: str | None = None
-    comment: str | None = None

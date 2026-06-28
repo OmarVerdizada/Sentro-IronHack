@@ -272,6 +272,19 @@ _TECHNICAL_TERMS = {
     "secret",
     "sensitive",
     "data",
+    "aleti",
+    "alerti",
+    "alertin",
+    "alerler",
+    "alerleri",
+    "tapinti",
+    "tapintilari",
+    "tapintini",
+    "tapintilar",
+    "tapıntı",
+    "tapıntını",
+    "tapıntıları",
+    "tapıntılar",
 }
 
 _DSPM_PATTERNS = (
@@ -385,6 +398,18 @@ _COMPLAINT_PATTERNS = (
     "basa dusmursen",
     "anlamiram ne deyirsen",
     "bu cavab duzgun deyil",
+    "bu ne demekdi",
+    "bu ne toyreyir",
+    "ne yazmisan onu anlamadim",
+    "neyi yazmisan",
+    "anlamirsan",
+    "anlayabilmirsen",
+    "dediklerimi anlamirsan",
+    "eyni anda is",
+    "birden artiq is",
+    "birdesin artiq",
+    "beraber isleye bilmirsen",
+    "birlikde ede bilmirsen",
 )
 
 _FOLLOW_UP_PATTERNS = (
@@ -424,6 +449,77 @@ _UNCLEAR_PATTERNS = (
     "yox",
     "hmm",
 )
+
+_AZ_LIST_REMEDIATION_PATTERNS = (
+    "son 3 aleti",
+    "son 3 alert",
+    "son 5 aleti",
+    "son 5 alert",
+    "son 5 tapinti",
+    "son 3 tapinti",
+    "son 5 kritik tapinti",
+    "son 3 kritik tapinti",
+    "son 3 kritik aleti",
+    "son 3 kritik alert",
+    "kritik aleti tapib",
+    "kritik alert tapib",
+    "kritik tapinti tapib",
+    "kritik tapintini tapib",
+    "kritik tapintilari tapib",
+    "3 kritik tapinti",
+    "3 kritik alert",
+    "3 alert ve",
+    "3 alert və",
+    "5 kritik tapinti",
+    "son 5 high finding",
+    "high finding ve neler",
+    "high finding və nələr",
+    "high finding goster ve",
+    "high finding göstər və",
+)
+
+_AZ_REMEDIATION_SIGNALS = (
+    "neler etmeliyem",
+    "nələr etməliyəm",
+    "ne etmeliyem",
+    "nə etməliyəm",
+    "tövsiyə",
+    "tövsiyem",
+    "tövsiyə ver",
+    "tövsiyə edin",
+    "düzəliş",
+    "remediation",
+)
+
+_AZ_LIST_REMEDIATION_REGEXES = (
+    re.compile(r"son\s+\d+\s+(?:kritik\s+)?alerti?", re.IGNORECASE),
+    re.compile(r"son\s+\d+\s+(?:kritik\s+)?tap[iı]nt[iı]n?[ı]?"),
+    re.compile(r"son\s+\d+\s+high\s+finding", re.IGNORECASE),
+    re.compile(r"\b\d+\s+kritik\s+(?:tap[iı]nt[iı]|alert)s?\b"),
+    re.compile(r"kritik\s+(?:tap[iı]nt[iı]|alert)s?\s+(?:tap[iı]b|göstər|goster)\b"),
+    re.compile(r"high\s+finding"),
+    re.compile(r"\b\d+\s+(?:kritik\s+)?tap[iı]nt[iı]"),
+    re.compile(r"son\s+\d+\s+alert\b"),
+    re.compile(r"\balert[iı]?\b"),
+    re.compile(r"\btap[iı]nt[iı]\b"),
+)
+
+_AZ_REMEDIATION_REGEXES = (
+    re.compile(r"nel(?:ə|e)a?r?\s+etm(?:ə|e)liy(?:ə|e)m?", re.IGNORECASE),
+    re.compile(r"ne\s+etm(?:ə|e)liy(?:ə|e)m?", re.IGNORECASE),
+    re.compile(r"tövsiyə", re.IGNORECASE),
+    re.compile(r"düzəliş", re.IGNORECASE),
+    re.compile(r"remediation", re.IGNORECASE),
+    re.compile(r"fix\b", re.IGNORECASE),
+)
+
+
+def _is_az_compound_list_remediation(normalized: str) -> bool:
+    if not any(char in normalized for char in ("ə", "e", "i", "ı", "ü", "o", "a", "ş", "ç", "ğ", "ö", "Ə", "İ", "Ü", "O", "A", "Ş", "Ç", "Ğ", "Ö")):
+        return False
+    has_list_signal = any(r.search(normalized) for r in _AZ_LIST_REMEDIATION_REGEXES)
+    has_remediation = any(r.search(normalized) for r in _AZ_REMEDIATION_REGEXES)
+    return has_list_signal and has_remediation
 
 
 def normalize_message(message: str) -> str:
@@ -552,6 +648,8 @@ def detect_intent(message: str) -> tuple[IntentName, float, tuple[str, ...]]:
     number_words = {str(item) for item in range(1, 26)}
     if dspm_terms and (words & (_EN_COMMAND_WORDS | _AZ_COMMAND_WORDS | {"top", "latest", "son", "en"}) or words & number_words):
         return "dspm_query", 0.74, tuple(sorted(dspm_terms))
+    if _is_az_compound_list_remediation(normalized):
+        return "dspm_query", 0.96, ("az_compound_list_remediation",)
     if normalized in _UNCLEAR_PATTERNS or len(words) <= 2:
         return "unclear", 0.72, tuple(hints)
     return "unclear", 0.45, tuple(hints)

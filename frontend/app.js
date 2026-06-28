@@ -420,43 +420,8 @@ function renderCopilotMessage(role, content, metadata = {}) {
   body.className = "copilot-message-body";
   body.textContent = content;
   message.appendChild(body);
-  if (role === "assistant" && metadata.messageId) {
-    message.dataset.messageId = metadata.messageId;
-    const feedback = document.createElement("div");
-    feedback.className = "copilot-feedback";
-    feedback.innerHTML = `
-      <button type="button" data-copilot-rating="up" title="Helpful" aria-label="Helpful response">👍</button>
-      <button type="button" data-copilot-rating="down" title="Not helpful" aria-label="Not helpful response">👎</button>
-      <span class="copilot-feedback-status" aria-live="polite"></span>
-    `;
-    feedback.querySelectorAll("button").forEach((button) => {
-      button.addEventListener("click", () => sendCopilotFeedback(button, metadata));
-    });
-    message.appendChild(feedback);
-  }
   copilotMessages.appendChild(message);
   copilotMessages.scrollTop = copilotMessages.scrollHeight;
-}
-
-async function sendCopilotFeedback(button, metadata) {
-  const feedback = button.closest(".copilot-feedback");
-  const status = feedback?.querySelector(".copilot-feedback-status");
-  const rating = button.dataset.copilotRating;
-  feedback?.querySelectorAll("button").forEach((item) => {
-    item.disabled = true;
-  });
-  if (status) status.textContent = "Saving...";
-  try {
-    await api("/api/v1/copilot/feedback", {
-      message_id: metadata.messageId,
-      conversation_id: metadata.conversationId || copilotConversationId,
-      rating,
-      task_type: metadata.taskType || "",
-    });
-    if (status) status.textContent = "Thanks for feedback.";
-  } catch {
-    if (status) status.textContent = "Feedback was not saved.";
-  }
 }
 
 function resetCopilotMessages() {

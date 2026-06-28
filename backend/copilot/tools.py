@@ -138,7 +138,6 @@ def _keyword_score(text: str, terms: list[str], file_obj: dict) -> float:
 
 
 def role_filter(tool_result: ToolResult, role: str) -> ToolResult:
-    # TODO(Task 2): replace this shallow viewer filter with full ACL-aware retrieval.
     if role != "viewer":
         return tool_result
     try:
@@ -152,8 +151,8 @@ def role_filter(tool_result: ToolResult, role: str) -> ToolResult:
                 content["results"] = [
                     {
                         "scan_id": item.get("scan_id"),
-                        "path": item.get("path"),
-                        "name": item.get("name"),
+                        "path": _safe_display_path(item.get("path")),
+                        "name": _safe_display_path(item.get("name") or item.get("path")),
                         "severity": item.get("severity"),
                         "risk_score": item.get("risk_score"),
                         "findings": [

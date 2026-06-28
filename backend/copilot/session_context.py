@@ -22,6 +22,18 @@ WINDOWS_PATH_RE = re.compile(r'\b[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*[^\\/:*?"<>
 UNIX_PATH_RE = re.compile(r"(?<!\w)/(?:Users|home|mnt|var|tmp|etc|opt|root)/[^\s,.;)]*")
 CREDENTIAL_RE = re.compile(r"\b(password|api_key|apikey|secret|token|private_key)=\S+", re.IGNORECASE)
 
+_session_locks: dict[str, asyncio.Lock] = {}
+_session_locks_guard = asyncio.Lock()
+
+
+def _get_session_lock(tenant_id: str, subject: str, conversation_id: str) -> asyncio.Lock:
+    key = f"{tenant_id}:{subject}:{conversation_id}"
+    lock = _session_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _session_locks[key] = lock
+    return lock
+
 
 def _safe(value: str) -> str:
     return "".join(ch for ch in str(value or "") if ch.isalnum() or ch in {"-", "_"})[:80] or "default"
@@ -184,7 +196,8 @@ def _risk_types(item: dict) -> list[str]:
 
 def _shown_items(payloads: list[dict]) -> tuple[str | None, int | None, int | None, list[dict], dict | None]:
     for payload in payloads:
-        if payload.get("result_type") != "critical_findings":
+        result_type = str(payload.get("result_type") or "")
+        if not result_type.endswith("_findings"):
             continue
         items = payload.get("results") or []
         shown: list[dict] = []
@@ -194,9 +207,11 @@ def _shown_items(payloads: list[dict]) -> tuple[str | None, int | None, int | No
             name = _display_name(item.get("name") or item.get("path"))
             if not name:
                 continue
+            item_id = str(item.get("id") or item.get("finding_id") or name)
             shown.append(
                 {
                     "index": index,
+                    "id": item_id,
                     "name": name,
                     "severity": sanitize_text(item.get("severity"), 40),
                     "risk_score": item.get("risk_score"),
@@ -207,8 +222,9 @@ def _shown_items(payloads: list[dict]) -> tuple[str | None, int | None, int | No
                     "full_detail_ref": name,
                 }
             )
+        list_label = f"{result_type}_list" if result_type.endswith("_findings") else "findings_list"
         return (
-            "critical_findings_list",
+            list_label,
             int(payload.get("returned") or len(shown) or 0),
             int(payload.get("count") or len(shown) or 0),
             shown,
@@ -321,24 +337,36 @@ async def load_session_context(principal: Principal, conversation_id: str) -> di
 async def sweep_expired_session_contexts() -> int:
     root = _session_root()
 
-    def sweep() -> int:
+    async def sweep() -> int:
         removed = 0
         if not root.exists():
             return removed
         for path in root.glob("*/session_context/*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            parts = path.parts
+            if len(parts) < 3:
                 continue
-            if is_session_expired(data):
+            tenant_id = parts[-3]
+            filename = path.stem
+            underscore_pos = filename.rfind("_")
+            if underscore_pos < 0:
+                continue
+            subject = filename[:underscore_pos]
+            conversation_id = filename[underscore_pos + 1:]
+            lock = _get_session_lock(tenant_id, subject, conversation_id)
+            async with lock:
                 try:
-                    path.unlink()
-                    removed += 1
-                except OSError:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
                     continue
+                if is_session_expired(data):
+                    try:
+                        path.unlink()
+                        removed += 1
+                    except OSError:
+                        continue
         return removed
 
-    return await asyncio.to_thread(sweep)
+    return await sweep()
 
 
 async def session_context_sweeper() -> None:

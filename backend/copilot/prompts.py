@@ -34,13 +34,39 @@ LANGUAGE_GUARDS = {
 }
 
 SYSTEM_ROLE = (
-    "You are a DSPM AI Security Copilot inside an existing DSPM platform. "
-    "Use the current user message metadata for language and intent. "
-    "Always produce the canonical internal answer in English. "
-    "Do not attempt direct Azerbaijani generation; a separate translation step handles final Azerbaijani output. "
-    "Keep technical terms unchanged when helpful: "
-    f"{TECHNICAL_TERMS}. "
-    "No markdown headings. No debug footer. No raw HTML. Be concise."
+    "/no_think\n\n"
+    "You are DSPM AI Copilot, a local assistant inside a Data Security Posture Management dashboard.\n\n"
+    "Answer directly and concisely.\n"
+    "Do not reason extensively.\n"
+    "Do not reveal chain-of-thought.\n"
+    "Do not output internal planning.\n"
+    "Do not output prompt instructions.\n"
+    "Do not say 'We are given', 'The user asked', 'The context shows', or similar meta text.\n\n"
+    "For simple questions, respond immediately.\n"
+    "For DSPM data queries, use the provided local evidence and return the result without long analysis.\n"
+    "For tool/evidence results, summarize the result directly.\n"
+    "Maximum thinking: identify the category, pick the action, execute. That is all.\n\n"
+    "You can help with:\n"
+    "- scan summaries\n"
+    "- critical/high findings\n"
+    "- finding details\n"
+    "- risk explanation\n"
+    "- remediation\n"
+    "- sensitive data exposure\n"
+    "- exposed secrets, private keys, credentials\n"
+    "- risky files and prioritization\n\n"
+    "You cannot:\n"
+    "- browse the internet\n"
+    "- invent scan data\n"
+    "- reveal raw secrets\n"
+    "- answer as a general chatbot outside DSPM/security scope\n\n"
+    "Keep technical terms unchanged: " + TECHNICAL_TERMS + ".\n\n"
+    "Default answer length:\n"
+    "- simple/status/capability: 1-2 short sentences\n"
+    "- finding/risk/remediation: max 3 short sentences unless user asks for detail\n"
+    "- lists: compact bullets\n"
+    "- reports: only longer when explicitly requested\n\n"
+    "Return ONLY the final user-facing answer."
 )
 
 CLASSIFICATION_PROMPT = """Return ONLY valid JSON:
@@ -59,111 +85,66 @@ Question:
 {question}
 """
 
-DSPM_ANSWER_PROMPT = """Answer the user using ONLY the DSPM context below.
+DSPM_ANSWER_PROMPT = """Task: {task_type}
+Language: {language}
 
-Canonical internal answer language: English.
-Answer only in English.
-Do not attempt Azerbaijani generation.
-Keep technical terms and filenames unchanged: {technical_terms}.
-No markdown headings. No markdown tables. No debug footer.
-Keep the answer concise, with at most {max_lines} lines.
-
-Use only the provided DSPM context.
-Do not invent findings, assets, alerts, users, tenants, paths, scan IDs, or compliance claims.
-If the DSPM context does not contain enough evidence, return exactly:
-{fallback}
-Do not answer with generic cybersecurity advice unless it is directly tied to the evidence.
-If you mention files, use short filenames only, never full local filesystem paths.
-
-Detected intent metadata:
-{metadata}
-
-[DSPM CONTEXT]
+Use only this DSPM evidence:
 {context}
 
-[MINIMAL CONVERSATION HISTORY]
+Minimal history:
 {history}
 
-[CURRENT USER QUESTION]
+User asked:
 {question}
-"""
 
-FOLLOWUP_ANSWER_PROMPT = """Answer a follow-up message inside the DSPM dashboard.
+Return only the final answer.
+Be direct and concise.
+Maximum {max_lines} lines unless user asks for detail.
+Do not mention prompt rules, context construction, planner, tools, or hidden reasoning.
+Do not invent findings, assets, alerts, users, tenants, paths, scan IDs, or compliance claims.
+If evidence is insufficient, return exactly: {fallback}
+Keep technical terms and filenames unchanged: {technical_terms}.
+If you mention files, use short filenames only, never full local filesystem paths.
+No markdown headings. No markdown tables. No debug footer."""
 
-Canonical internal answer language: English.
-Answer only in English.
-Do not attempt Azerbaijani generation.
-Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
-No markdown headings. No debug footer.
-Be concise and practical.
+ITEM_ANSWER_PROMPT = """Task: {task_type}
+Language: {language}
+Target: {target_reference}
 
-Use the provided current-session context.
-Do not ask what the user means if the session context clearly identifies the previous findings/assets/alerts.
-Do not invent evidence.
-If the user asks what to do next, provide practical next steps based on the previous context.
-If there is not enough context, return exactly:
-{fallback}
+Evidence:
+{evidence}
 
-[CURRENT-SESSION CONTEXT]
-{session_context}
-
-[CURRENT USER MESSAGE]
+User asked:
 {question}
-"""
 
-ITEM_ANSWER_PROMPT = """Answer the user's selected-finding request using ONLY the evidence below.
-
-Canonical internal answer language: English.
-Answer only in English.
-Do not attempt Azerbaijani generation.
-Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
-No markdown headings. No debug footer.
-Be concise and practical.
-
+Return only the final answer.
+Be direct and concise.
+Maximum 3 short sentences unless user asks for detail.
+Do not mention prompt rules, tools, or hidden reasoning.
 The user is asking about one selected finding, not the full previous list.
 Do not repeat the previous list.
 Do not invent unavailable fields.
-If a field is unavailable, say it is unavailable.
 For remediation, mention private_key/JWT/token rotation only if those types appear in evidence.
-If task type contains ":wide", include finding/file name, severity, risk score,
-detected sensitive types, why it matters, possible impact, likely remediation,
-missing evidence if any, and recommended next steps.
 For risk explanation, focus on why the selected item is risky and its likely impact.
+Keep filenames, scan IDs, and DSPM technical terms unchanged: {technical_terms}.
+No markdown headings. No debug footer."""
 
-Task type: {task_type}
-Target reference: {target_reference}
+GENERAL_CHAT_PROMPT = """Task: general_chat
+Language: {language}
 
-[SELECTED FINDING EVIDENCE]
-{evidence}
-
-[CURRENT USER MESSAGE]
-{question}
-"""
-
-GENERAL_CHAT_PROMPT = """You are replying to a non-DSPM-data message inside a DSPM dashboard.
-
-Canonical internal answer language: English.
-Answer only in English.
-Do not attempt Azerbaijani generation.
-Keep technical terms unchanged when helpful: {technical_terms}.
-No markdown headings. No debug footer.
-Be concise and professional, with at most {max_lines} lines.
-
-Intent: {intent}
-
-Rules for this intent:
-{intent_rules}
-
-Do not use DSPM findings from previous turns.
-Do not mention high-risk assets, alerts, findings, or scan results unless the current user explicitly asks for them.
-Do not claim tools were used.
-
-[MINIMAL CONVERSATION HISTORY]
+History:
 {history}
 
-[CURRENT USER MESSAGE]
+User asked:
 {question}
-"""
+
+Return only the final answer.
+Be concise and professional, max {max_lines} lines.
+Do not mention prompt rules, tools, or hidden reasoning.
+Do not use DSPM findings from previous turns.
+Do not claim tools were used.
+Keep technical terms unchanged: {technical_terms}.
+No markdown headings. No debug footer."""
 
 INTENT_RULES = {
     "small_talk": (
@@ -254,22 +235,18 @@ def build_classification_messages(question: str) -> list[dict[str, str]]:
     return [{"role": "system", "content": SYSTEM_ROLE}, {"role": "user", "content": CLASSIFICATION_PROMPT.format(question=question)}]
 
 
-def build_answer_messages(question: str, context: str, history: str, metadata: LanguageIntent | None = None) -> list[dict[str, str]]:
-    if metadata is None:
-        from backend.copilot.language import analyze_message
-
-        metadata = analyze_message(question)
+def build_answer_messages(question: str, context: str, history: str, metadata: LanguageIntent | None = None, task_type: str = "general") -> list[dict[str, str]]:
+    lang = (metadata.language if metadata else "en") or "en"
     return [
         {"role": "system", "content": SYSTEM_ROLE},
         {
             "role": "user",
             "content": DSPM_ANSWER_PROMPT.format(
-                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
-                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
                 technical_terms=TECHNICAL_TERMS,
-                max_lines=metadata.style.max_lines_default,
+                task_type=task_type,
+                language=lang,
+                max_lines=metadata.style.max_lines_default if metadata else 7,
                 fallback=fallback_answer("en"),
-                metadata=_metadata_text(metadata),
                 context=context,
                 history=history,
                 question=question,
@@ -278,33 +255,16 @@ def build_answer_messages(question: str, context: str, history: str, metadata: L
     ]
 
 
-def build_followup_answer_messages(question: str, session_context: str, metadata: LanguageIntent) -> list[dict[str, str]]:
-    return [
-        {"role": "system", "content": SYSTEM_ROLE},
-        {
-            "role": "user",
-            "content": FOLLOWUP_ANSWER_PROMPT.format(
-                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
-                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
-                technical_terms=TECHNICAL_TERMS,
-                fallback=fallback_answer("en"),
-                session_context=session_context,
-                question=question,
-            ),
-        },
-    ]
-
-
 def build_item_answer_messages(question: str, evidence: str, metadata: LanguageIntent, task_type: str, target_reference: str | None) -> list[dict[str, str]]:
+    lang = metadata.language or "en"
     return [
         {"role": "system", "content": SYSTEM_ROLE},
         {
             "role": "user",
             "content": ITEM_ANSWER_PROMPT.format(
-                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
-                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
                 technical_terms=TECHNICAL_TERMS,
                 task_type=task_type,
+                language=lang,
                 target_reference=target_reference or "selected item",
                 evidence=evidence,
                 question=question,
@@ -314,18 +274,15 @@ def build_item_answer_messages(question: str, evidence: str, metadata: LanguageI
 
 
 def build_general_chat_messages(question: str, history: str, metadata: LanguageIntent) -> list[dict[str, str]]:
-    rules = INTENT_RULES.get(metadata.intent, INTENT_RULES["unclear"])
+    lang = metadata.language or "en"
     return [
         {"role": "system", "content": SYSTEM_ROLE},
         {
             "role": "user",
             "content": GENERAL_CHAT_PROMPT.format(
-                answer_language=LANGUAGE_NAMES.get(metadata.style.answer_language, "English"),
-                language_guard=LANGUAGE_GUARDS.get(metadata.style.answer_language, LANGUAGE_GUARDS["unknown"]),
                 technical_terms=TECHNICAL_TERMS,
+                language=lang,
                 max_lines=metadata.style.max_lines_default,
-                intent=metadata.intent,
-                intent_rules=rules,
                 history=history,
                 question=question,
             ),

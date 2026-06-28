@@ -17,6 +17,7 @@ TaskType = Literal[
     "critical_finding_remediation",
     "critical_finding_risk_explanation",
     "critical_finding_summary",
+    "random_finding_risk",
     "scan_summary",
     "scan_comparison",
     "finding_history",
@@ -40,6 +41,7 @@ TaskType = Literal[
     "language_switch",
     "clarification",
     "general",
+    "list_plus_remediation",
 ]
 
 
@@ -66,6 +68,7 @@ class RoutePlan:
 
 
 PLANNER_SYSTEM = (
+    "/no_think\n\n"
     "You are the local planning layer for a DSPM AI Copilot. "
     "Return only compact valid JSON. Do not answer the user. "
     "Plan the request; tools will retrieve facts and the model may later explain them."
@@ -119,8 +122,28 @@ User message:
 PLANNER_TIMEOUT = float(os.getenv("COPILOT_PLANNER_TIMEOUT", "2.5"))
 
 
+_LIMIT_PATTERNS = [
+    re.compile(r"\b(\d+)\s+eded\b", re.IGNORECASE),
+    re.compile(r"\btop\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\blast\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bgive\s+me\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bshow\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\blist\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\b(\d+)\s+(?:critical|high|medium|low|kritik|tapinti|alert|finding)s?\b", re.IGNORECASE),
+    re.compile(r"\bson\s+(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bilk\s+(\d+)\b", re.IGNORECASE),
+]
+
+
 def requested_limit(message: str, default: int | None = None) -> int | None:
-    words = normalize_message(message).replace("-", " ").replace(".", " ").split()
+    text = normalize_message(message)
+    for pattern in _LIMIT_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            val = int(match.group(1))
+            if 1 <= val <= 100:
+                return val
+    words = text.replace("-", " ").replace(".", " ").split()
     for word in words:
         if word.isdigit():
             return max(1, min(int(word), 25))
@@ -139,6 +162,9 @@ def _target_index(message: str) -> int | None:
         return max(1, min(int(match.group(1)), 25))
     if re.fullmatch(r"\d{1,2}", text):
         return max(1, min(int(text), 25))
+    az_match = re.search(r"\b(\d{1,2})-(?:ci|cı|cu|cü)\b", text)
+    if az_match:
+        return max(1, min(int(az_match.group(1)), 25))
     ordinal_words = {
         "first": 1,
         "second": 2,
@@ -150,6 +176,11 @@ def _target_index(message: str) -> int | None:
         "eighth": 8,
         "ninth": 9,
         "tenth": 10,
+        "birinci": 1,
+        "ikinci": 2,
+        "ucuncu": 3,
+        "dorduncu": 4,
+        "besinci": 5,
     }
     for word, value in ordinal_words.items():
         if re.search(rf"\b{word}\b", text):
@@ -164,6 +195,37 @@ def _target_entity(message: str) -> str | None:
 
 def _has_any(text: str, terms: tuple[str, ...]) -> bool:
     return any(term in text for term in terms)
+
+
+_KNOWN_SIMPLE_MESSAGES = (
+    "salam", "hi", "hello", "hey", "necesen", "netersen", "sag ol", "sagol", "tesekkur",
+    "thanks", "thank you", "how are you", "how are u",
+    "isleyirsan", "isleyirsen", "isleyir", "calisir", "calisirsan",
+    "aktivsen", "aktivsən", "burdasan", "burda san", "ordasan",
+    "are you working", "are you active", "are you there",
+    "is it working", "do you work", "can you work",
+    "is the copilot", "is the assistant",
+    "test", "ok", "he", "hə", "yox",
+    "neler ede bilirsen", "neler edebilersen", "neler edebilirsen",
+    "ne ede bilirsen", "ne edebilersen", "ne edebilirsen",
+    "what can you do", "what can u do", "help",
+)
+
+_RANDOM_FINDING_RISK_RE = re.compile(
+    r"(random|təsadüfi|tesadufi|bir tapinti|bir finding|one finding|pick a|show me one|"
+    r"random tapinti|random finding|random alert|random critical)"
+    r".*"
+    r"(niyə risklidir|niye risklidir|niyə təhlükəlidir|niye tehlikelidir|riskini izah|explain why|risk|why)",
+    re.IGNORECASE,
+)
+
+_RANDOM_FINDING_RISK_REVERSE = re.compile(
+    r"(niyə risklidir|niye risklidir|niyə təhlükəlidir|niye tehlikelidir|riskini izah|explain why|risk|why)"
+    r".*"
+    r"(random|təsadüfi|tesadufi|bir tapinti|bir finding|one finding|pick a|show me one|"
+    r"random tapinti|random finding|random alert|random critical)",
+    re.IGNORECASE,
+)
 
 
 def _session_summary(context: dict | None) -> dict:
@@ -186,9 +248,51 @@ def _reference_from_text(message: str, target_index: int | None) -> str | None:
         return "last_shown_critical_finding"
     if target_index:
         return "shown_item_index"
-    if any(term in text for term in ("that one", "this one", "that alert", "that finding", "bunu", "this", "that", "it")):
+    if any(term in text for term in ("that one", "this one", "that alert", "that finding", "this finding", "that file", "bunu", "onu", "hemin", "this", "that", "it")):
         return "current_session_item"
     return None
+
+
+_LIST_COUNT_SIGNALS = (
+    "3 alert", "three alert", "four alert", "five alert", "last 3 critical", "last 3 alert",
+    "give me last 3 critical", "give me 3 critical", "3 critical alert", "son 3 alert",
+    "son 3 alerti", "son 5 alert", "3 kritik alert", "3 kritik tapinti",
+    "son 5 kritik tapinti", "son 3 kritik alerti", "son 5 high finding",
+    "not 1 alert", "not 1", "together", "birlikdə", "birlikde",
+    "3 finding", "three finding", "4 alert", "5 alert",
+)
+
+_LIST_PLURAL_REMEDIATION_SIGNALS = (
+    "and recommendation", "and recommendations", "with recommendation", "with recommendations",
+    "ve recommendation", "və recommendation", "ve tavsiyye", "və tövsiyə",
+    "ve remediation", "və remediation", "and remediation",
+)
+
+_REMEDIATION_SIGNALS = (
+    "recommend", "recommendation", "remediate", "remediation",
+    "what can i do", "what should i do", "what u recommend", "what do you recommend",
+    "nələr etməliyəm", "neler etmeliyem", "nə etməliyəm", "ne etmeliyem",
+    "tövsiyə", "tövsiyem", "düzəliş", "həll", "fix", "remediation",
+)
+
+_PLURAL_ALL_SIGNALS = (
+    "all of them", "all items", "all findings", "all three", "all four", "all five",
+    "hamısı", "hamısına", "bunların", "bunlar üçün", "bu 3 alert",
+    "bu 3 tapıntı", "bu üç", "for all", "each of them",
+)
+
+
+def _is_list_plus_remediation_compound(text: str, limit: int | None) -> bool:
+    if limit is not None and limit >= 2:
+        has_remediation = _has_any(text, _REMEDIATION_SIGNALS)
+        has_explicit_count = _has_any(text, _LIST_COUNT_SIGNALS)
+        if has_remediation and has_explicit_count:
+            return True
+    if _has_any(text, _LIST_PLURAL_REMEDIATION_SIGNALS):
+        return True
+    if limit is not None and limit >= 2 and _has_any(text, _PLURAL_ALL_SIGNALS):
+        return True
+    return False
 
 
 def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None, provider_error: str | None = None) -> RoutePlan:
@@ -208,13 +312,21 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
     is_remediation_status_request = _has_any(text, ("did we fix", "is this fixed", "still present", "fixed yet", "is it fixed"))
     is_compliance_request = _has_any(text, ("gdpr", "compliance", "framework", "regulatory", "pci", "iso 27001", "soc 2", "violate"))
     is_severity_distribution_request = _has_any(text, ("high vs critical", "critical vs high", "severity distribution", "risk summary", "how many high", "how many critical"))
+    is_random_finding_risk = bool(_RANDOM_FINDING_RISK_RE.search(message) or _RANDOM_FINDING_RISK_REVERSE.search(message))
 
-    if any(phrase in text for phrase in ("ingilis dilinde danisaq", "english dilinde danisaq", "switch to english", "lets speak english", "let us speak english")):
+    if any(phrase in text for phrase in (
+        "ingilis dilinde danisaq", "english dilinde danisaq", "switch to english",
+        "lets speak english", "let us speak english", "speak english", "respond in english",
+        "in english please", "use english", "ingilis dilinde", "ingilis dilinde danis",
+        "azerbaycan dilinde danis", "azerbaycanca cavab ver", "respond in azerbaijani",
+        "use azerbaijani", "answer in azerbaijani", "switch to azerbaijani",
+        "lets speak azerbaijani", "respond in",
+    )):
         task: TaskType = "language_switch"
         intent = "language_switch"
         requires_evidence = False
-        requires_final = True
-        source = "current_session"
+        requires_final = False
+        source = "none"
     elif metadata.intent == "small_talk":
         task = "small_talk"
         intent = "small_talk"
@@ -233,6 +345,13 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
         requires_evidence = task == "complaint_repair"
         requires_final = task == "complaint"
         source = "current_session" if has_previous_list else "none"
+    elif is_random_finding_risk:
+        task = "random_finding_risk"
+        intent = "finding_search"
+        requires_evidence = True
+        requires_final = True
+        source = "latest_scan"
+        limit = 1
     elif metadata.intent == "report_export" or "pdf" in text or "export" in text or "report" in text:
         task = "artifact_export" if "export" in text or "pdf" in text else "report_generation"
         intent = "report_export"
@@ -276,6 +395,12 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
     elif is_severity_distribution_request:
         task = "severity_distribution"
         intent = "severity_distribution"
+        requires_evidence = True
+        requires_final = False
+        source = "latest_scan"
+    elif _is_list_plus_remediation_compound(text, limit):
+        task = "list_plus_remediation"
+        intent = "critical_findings"
         requires_evidence = True
         requires_final = False
         source = "latest_scan"
@@ -333,6 +458,12 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
         limit = limit or 5
         reference = None
         index = None
+    elif _has_any(text, ("scan summary", "latest scan", "son skan", "skan xulasesi", "scan netice", "scan xulase", "scan report", "executive summary", "dashboard summary")):
+        task = "scan_summary"
+        intent = "executive_summary"
+        requires_evidence = True
+        requires_final = True
+        source = "latest_scan"
     elif metadata.should_use_dspm_tools:
         task = "general"
         intent = metadata.intent
@@ -408,6 +539,7 @@ def _coerce_plan(data: dict[str, Any], metadata: LanguageIntent, fallback: Route
         "compliance_mapping",
         "severity_distribution",
         "remediation_status",
+        "list_plus_remediation",
     }
     if fallback.task_type in deterministic_dspm_tasks:
         task = fallback.task_type
@@ -450,9 +582,50 @@ def _coerce_plan(data: dict[str, Any], metadata: LanguageIntent, fallback: Route
     )
 
 
+_HEURISTIC_TRUSTED_TASKS: set[str] = {
+    "critical_findings_list",
+    "critical_finding_details",
+    "critical_finding_remediation",
+    "critical_finding_risk_explanation",
+    "critical_finding_summary",
+    "random_finding_risk",
+    "scan_summary",
+    "scan_comparison",
+    "finding_history",
+    "compliance_mapping",
+    "severity_distribution",
+    "remediation_status",
+    "report_generation",
+    "artifact_export",
+    "follow_up_correction",
+    "complaint_repair",
+    "list",
+    "details",
+    "remediation",
+    "explanation",
+    "correction",
+    "report",
+    "export",
+    "small_talk",
+    "capability_help",
+    "complaint",
+    "language_switch",
+    "list_plus_remediation",
+}
+
+
 async def plan_request(message: str, session_context: dict | None = None) -> RoutePlan:
     metadata = analyze_message(message)
     fallback = heuristic_plan(message, metadata, session_context)
+    if fallback.task_type in _HEURISTIC_TRUSTED_TASKS:
+        return fallback
+    if metadata.intent in {"small_talk", "capability_help", "complaint_or_misunderstanding"}:
+        return fallback
+    text = normalize_message(message)
+    if any(phrase in text for phrase in _KNOWN_SIMPLE_MESSAGES):
+        return fallback
+    if _RANDOM_FINDING_RISK_RE.search(message) or _RANDOM_FINDING_RISK_REVERSE.search(message):
+        return fallback
     prompt = PLANNER_PROMPT.format(
         metadata=json.dumps(metadata.model_dump(), ensure_ascii=False, default=str),
         session_summary=json.dumps(_session_summary(session_context), ensure_ascii=False, default=str),

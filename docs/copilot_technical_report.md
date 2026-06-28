@@ -63,7 +63,7 @@ The main root causes were architectural, not just wording issues:
 5. Session context did not reliably store and use `last_shown_items`.
 6. Entity resolution did not consistently resolve filenames, the last item, or item indexes.
 7. Details, remediation, and risk workflows could fall back to the list workflow because they shared the same critical-alert keywords.
-8. Qwen2.5-3B-Instruct is weak at direct Azerbaijani generation, so asking it to answer directly in Azerbaijani caused mixed and broken output.
+8. The local model (now `hoangquan456/qwen3-nothink:4b`) is weak at direct Azerbaijani generation, so asking it to answer directly in Azerbaijani caused mixed and broken output.
 
 The fix was to keep the local model, but put deterministic routing, task validation, entity resolution, evidence retrieval, and output quality gates around it.
 
@@ -510,8 +510,8 @@ Default provider:
 
 - `backend/copilot/llm_client.py`
 - `OLLAMA_HOST`, default `http://localhost:11434`
-- `OLLAMA_MODEL`, default `qwen2.5:3b-instruct`
-- `OLLAMA_TIMEOUT`, default `90`
+- `OLLAMA_MODEL`, default `hoangquan456/qwen3-nothink:4b`
+- `OLLAMA_TIMEOUT`, default `60`
 - `OLLAMA_MAX_CONCURRENT`, default `2`
 
 Ollama is used for:
@@ -553,7 +553,7 @@ Flow:
 
 Known model issue:
 
-`Qwen2.5-3B-Instruct` is weak for direct Azerbaijani generation. The implementation avoids relying on direct Azerbaijani generation for critical Copilot workflows.
+The local model (`hoangquan456/qwen3-nothink:4b`) is weak for direct Azerbaijani generation. The implementation avoids relying on direct Azerbaijani generation for critical Copilot workflows.
 
 Examples verified in the UI:
 
@@ -753,7 +753,7 @@ Multilingual UI sequence:
 ### `backend/copilot/translator.py`
 
 - What changed: New final-step Azerbaijani translation pipeline with deterministic translations, local Ollama translation fallback, retry, and safe English fallback note.
-- Why it changed: Direct Azerbaijani generation from Qwen2.5-3B-Instruct was unreliable.
+- Why it changed: Direct Azerbaijani generation from the local model was unreliable.
 - Key functions/classes: `translate_to_azerbaijani`, `deterministic_az_translation`, `LANGUAGE_CAPABILITY_EN`, `AZ_QUALITY_FALLBACK_NOTE`.
 - How it interacts with other files: Called by `service._finalize_visible_answer`.
 - Risks/limitations: Deterministic coverage is strongest for known Copilot workflows; arbitrary free-form translation may still fall back.

@@ -13,6 +13,13 @@ from typing import Awaitable, Callable
 from backend.copilot import audit, memory, tools
 from backend.copilot.artifacts import ArtifactError, create_report_artifact
 from backend.copilot.az_canned import get_canned_response
+from backend.copilot.skill_registry import DSPM_SKILL_REGISTRY, skill_for_task, is_deterministic_skill
+from backend.copilot.skill_renderers import SKILL_RENDERERS, get_renderer
+from backend.copilot.workflow import WorkflowPlan, WorkflowStep, plan_workflow, is_compound_request
+from backend.copilot.workflow_executor import (
+    StepResult, WorkflowResult, combine_step_answers,
+    merge_sources, merge_tools_used, resolve_step_dependency,
+)
 from backend.copilot.guardrails import (
     GuardrailError,
     clean_answer_text,
@@ -29,7 +36,7 @@ from backend.copilot.language_detector import (
     is_explicit_english_switch,
 )
 from backend.copilot.llm_client import LLMError, call_ollama
-from backend.copilot.planner import RoutePlan, plan_request
+from backend.copilot.planner import RoutePlan, plan_request, requested_limit as planner_requested_limit
 from backend.copilot.prompts import (
     INTENT_TOOL_MAP,
     ContextBuilder,
@@ -74,7 +81,7 @@ TOOL_REGISTRY: dict[str, ToolCallable] = {
     "get_compliance_mapping": tools.get_compliance_mapping,
 }
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 _session_locks: dict[str, asyncio.Lock] = {}
 _session_locks_guard = asyncio.Lock()
 
@@ -82,6 +89,38 @@ LIST_TASKS = {"list", "critical_findings_list"}
 DETAIL_TASKS = {"details", "critical_finding_details"}
 REMEDIATION_TASKS = {"remediation", "critical_finding_remediation"}
 RISK_EXPLANATION_TASKS = {"explanation", "critical_finding_risk_explanation"}
+
+RANDOM_FINDING_RISK_ANSWERS: dict[str, str] = {
+    "en": (
+        "Selected finding: {name}\n"
+        "File: {name}\n"
+        "Severity: {severity}\n"
+        "Risk score: {risk_score}\n"
+        "Detected sensitive types: {types}\n\n"
+        "It is risky because detected sensitive values may expose credentials or regulated data.\n"
+        "Impact: unauthorized access, token misuse, or credential reuse may be possible.\n"
+        "Recommendation: restrict access, rotate confirmed exposed secrets or tokens, and re-scan after remediation."
+    ),
+    "az": (
+        "Seçilmiş tapıntı: {name}\n"
+        "Fayl: {name}\n"
+        "Ciddilik dərəcəsi: {severity}\n"
+        "Risk skoru: {risk_score}\n"
+        "Aşkarlanan həssas məlumat tipləri: {types}\n\n"
+        "Risklidir, çünki aşkarlanan həssas dəyərlər credential-ları və ya tənzimlənən məlumatları ifşa edə bilər.\n"
+        "Təsir: icazəsiz giriş, token sui-istifadəsi və ya credential təkrar istifadəsi mümkün ola bilər.\n"
+        "Tövsiyə: girişi məhdudlaşdır, təsdiqlənmiş ifşa olunmuş secret və ya token-ləri rotate et və düzəlişdən sonra yenidən skan et."
+    ),
+}
+
+_CLARIFICATION_ANSWERS: dict[str, str] = {
+    "en": "What should I use as the context: a scan, finding, alert, or remediation item?",
+    "az": "Nəyi nəzərdə tutduğunu bir az dəqiqləşdir: scan, finding, alert, yoxsa remediation?",
+}
+
+
+def _clarification_answer(language: str) -> str:
+    return _CLARIFICATION_ANSWERS.get(language, _CLARIFICATION_ANSWERS["en"])
 SELECTED_ITEM_TASKS = DETAIL_TASKS | REMEDIATION_TASKS | RISK_EXPLANATION_TASKS
 CORRECTION_TASKS = {"correction", "follow_up_correction", "complaint_repair"}
 FUNCTIONAL_TASKS = {"scan_comparison", "finding_history", "compliance_mapping", "severity_distribution", "remediation_status"}
@@ -116,12 +155,6 @@ def _heuristic_intent(message: str) -> IntentResult:
     return IntentResult(intent="general")
 
 
-async def classify_intent(message: str) -> IntentResult:
-    # Task 1 keeps intent routing deterministic so no-data fallback does not
-    # depend on local model availability. The LLM is still used for final
-    # grounded answer generation when DSPM evidence exists.
-    return _heuristic_intent(message)
-
 
 def _severity_from_message(message: str) -> str | None:
     lowered = message.lower()
@@ -131,12 +164,6 @@ def _severity_from_message(message: str) -> str | None:
     return None
 
 
-def _requested_limit(message: str, default: int = 10) -> int:
-    words = normalize_message(message).replace("-", " ").replace(".", " ").split()
-    for word in words:
-        if word.isdigit():
-            return max(1, min(int(word), 25))
-    return default
 
 
 def _asset_hint(message: str) -> str:
@@ -291,7 +318,7 @@ def _raw_evidence_fallback(tool_results: list[ToolResult], task_type: str | None
 async def execute_tools(intent: IntentResult, principal: Principal, message: str, scan_id: str | None, requested_limit: int | None = None) -> list[ToolResult]:
     results: list[ToolResult] = []
     no_evidence = 0
-    requested_limit = requested_limit or _requested_limit(message)
+    requested_limit = requested_limit or planner_requested_limit(message) or 10
     for tool_name in INTENT_TOOL_MAP[intent.intent]:
         try:
             if tool_name == "get_scan_history":
@@ -471,7 +498,7 @@ def _trace_plan(
     evidence_checked: bool = False,
     final_answer_mode: str = "fallback",
 ) -> None:
-    logger.info(
+    _log.info(
         "copilot_route_plan conversation_id=%s message=%r provider_planning_called=%s "
         "provider_final_called=%s intent=%s task_type=%s source=%s target_reference=%s "
         "tools_used=%s evidence_checked=%s final_answer_mode=%s",
@@ -540,6 +567,35 @@ def _resolve_plan_item(context: dict | None, plan: RoutePlan) -> dict | None:
     if plan.target_reference in {"current_session_item", "that_item"}:
         return context.get("current_item") or context.get("last_item") or items[-1]
     return {"name": target_entity, "safe_identifier": target_entity, "full_detail_ref": target_entity} if target_entity else None
+
+
+def _is_plural_remediation_followup(message: str) -> bool:
+    normalized = normalize_message(message).lower()
+    plural_signals = (
+        "and recommendation", "and recommendations", "and remediation",
+        "all of them", "all items", "all three", "all four",
+        "hamısı", "hamısına", "bunların", "bunlar üçün",
+        "for all", "each of them", "recommendations",
+    )
+    singular_signals = (
+        "first one", "second", "ikinci", "3-cü", "number 2", "number 1",
+        "birinci", "ucuncu", "last", "axirinci", "sonuncu",
+        "that one", "this one", "onu", "bunu", "hemin",
+    )
+    has_plural = any(signal in normalized for signal in plural_signals)
+    has_singular = any(signal in normalized for signal in singular_signals)
+    return has_plural and not has_singular
+
+
+def _resolve_plan_items(context: dict | None, plan: RoutePlan, message: str) -> list[dict]:
+    if not context:
+        return []
+    items = context.get("last_shown_items") or []
+    if not items:
+        return []
+    if _is_plural_remediation_followup(message) and len(items) > 1:
+        return items
+    return [items[-1]] if items else []
 
 
 def _merge_previous_list_context(next_context: dict, previous_context: dict | None) -> dict:
@@ -666,8 +722,24 @@ def _render_remediation_status(payload: dict) -> str:
     return "\n".join(lines)
 
 
-def _render_severity_distribution(payload: dict) -> str:
+def _render_severity_distribution(payload: dict, language: str = "en") -> str:
     counts = payload.get("severity_counts") or {}
+    if language == "az":
+        lines = [
+            "Son skanın ciddilik bölgüsü:",
+            "",
+            f"Skan: {payload.get('scan_id') or 'son skandakı ən son'}",
+            f"- CRITICAL: {counts.get('CRITICAL', 0)}",
+            f"- HIGH: {counts.get('HIGH', 0)}",
+            f"- MEDIUM: {counts.get('MEDIUM', 0)}",
+            f"- LOW: {counts.get('LOW', 0)}",
+        ]
+        top_types = payload.get("top_risk_types") or []
+        if top_types:
+            lines.extend(["", "Ən çox rast gəlinən risk növləri:"])
+            for item in top_types[:5]:
+                lines.append(f"- {item.get('type')}: {item.get('count')}")
+        return "\n".join(lines)
     lines = [
         "Latest scan severity distribution:",
         "",
@@ -764,7 +836,7 @@ def _ensure_item_header(answer: str, result: ToolResult, language: str) -> str:
     if not name or name in answer:
         return answer
     if language == "az":
-        header = [f"File: {name}"]
+        header = [f"Fayl: {name}"]
     else:
         header = [f"File: {name}"]
     if severity and severity not in answer:
@@ -827,7 +899,7 @@ async def generate_answer(message: str, tool_results: list[ToolResult], conversa
     if not tool_results:
         return fallback_answer("en")
     if any(result.tool_name == "get_findings_by_severity" for result in tool_results) and "alert" in normalize_message(message):
-        rendered = _render_critical_findings(tool_results, "en", _requested_limit(message, 5))
+        rendered = _render_critical_findings(tool_results, "en", planner_requested_limit(message) or 5)
         if rendered:
             return rendered
     builder = ContextBuilder()
@@ -883,6 +955,136 @@ async def _call_ollama_with_language_retry(messages: list[dict[str, str]], metad
     return retry if not is_bad_visible_answer(retry, metadata.language) else fallback_answer(metadata.language)
 
 
+async def _execute_single_skill(skill_id: str, principal: Principal, session_state: dict | None, scan_id: str | None, target_language: str, params: dict | None = None) -> StepResult:
+    """Execute a single skill and return its result."""
+    start = time.perf_counter()
+    params = params or {}
+    skill = DSPM_SKILL_REGISTRY.get(skill_id)
+    if not skill:
+        return StepResult(skill_id=skill_id, answer="", error="unknown_skill")
+
+    try:
+        if skill_id == "sk_critical_findings_list":
+            severity = "CRITICAL"
+            limit = params.get("requested_limit", 5)
+            result = await tools.get_findings_by_severity(principal, severity, limit=limit)
+            result = role_filter(result, principal.role)
+            payload = _payload(result)
+            rendered = _render_critical_findings([result], target_language, limit)
+            return StepResult(
+                skill_id=skill_id, answer=rendered or fallback_answer(target_language),
+                tool_results=[result], tools_used=["get_findings_by_severity"],
+                sources=list(result.sources), elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_executive_dashboard":
+            result = role_filter(await tools.get_executive_dashboard(principal), principal.role)
+            payload = _payload(result)
+            from backend.copilot.skill_renderers import render_executive_dashboard
+            rendered = render_executive_dashboard(payload, target_language)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[result], tools_used=["get_executive_dashboard"],
+                sources=list(result.sources), elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_severity_distribution":
+            result = role_filter(await tools.get_severity_distribution(principal, scan_id), principal.role)
+            payload = _payload(result)
+            rendered = _render_severity_distribution(payload, target_language)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[result], tools_used=["get_severity_distribution"],
+                sources=list(result.sources), elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_scan_comparison":
+            result = role_filter(await tools.compare_scans(principal, 2), principal.role)
+            payload = _payload(result)
+            rendered = _render_scan_comparison(payload)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[result], tools_used=["compare_scans"],
+                sources=list(result.sources), elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_finding_detail":
+            resolved_item = params.get("resolved_item")
+            identifier = None
+            if resolved_item:
+                identifier = resolved_item.get("full_detail_ref") or resolved_item.get("safe_identifier") or resolved_item.get("name")
+            if not identifier:
+                identifier = params.get("target_entity")
+            if not identifier:
+                return StepResult(skill_id=skill_id, answer=_clarification_answer("en"), elapsed_ms=int((time.perf_counter() - start) * 1000))
+            result = role_filter(await tools.get_finding_detail(principal, str(identifier), scan_id), principal.role)
+            payload = _payload(result)
+            from backend.copilot.skill_renderers import render_finding_detail
+            rendered = render_finding_detail(payload, target_language)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[result], tools_used=["get_finding_detail"],
+                sources=list(result.sources), elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_report_generation":
+            try:
+                artifact = await asyncio.to_thread(create_report_artifact, principal, session_state, scan_id)
+            except ArtifactError as exc:
+                return StepResult(skill_id=skill_id, answer=f"Could not create report: {exc}", error="artifact_error", elapsed_ms=int((time.perf_counter() - start) * 1000))
+            return StepResult(
+                skill_id=skill_id, answer=_artifact_answer(artifact),
+                elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_critical_filter":
+            all_items = params.get("_all_previous_items") or []
+            from backend.copilot.skill_renderers import render_critical_filter
+            rendered = render_critical_filter(all_items, target_language)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[], tools_used=[],
+                elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        if skill_id == "sk_sort_by_time":
+            all_items = params.get("_all_previous_items") or []
+            from backend.copilot.skill_renderers import render_sort_by_time
+            rendered = render_sort_by_time(all_items, target_language)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[], tools_used=[],
+                elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
+        return StepResult(skill_id=skill_id, answer="", error="unimplemented_skill")
+    except NoEvidenceError:
+        return StepResult(skill_id=skill_id, answer=fallback_answer("en"), error="no_evidence", elapsed_ms=int((time.perf_counter() - start) * 1000))
+    except Exception as exc:
+        _log.warning("skill_execution_error skill=%s error=%s", skill_id, exc)
+        return StepResult(skill_id=skill_id, answer=fallback_answer("en"), error=str(exc), elapsed_ms=int((time.perf_counter() - start) * 1000))
+
+
+async def _execute_workflow(workflow: WorkflowPlan, principal: Principal, session_state: dict | None, scan_id: str | None, target_language: str) -> WorkflowResult:
+    """Execute a multi-step workflow, chaining outputs between steps."""
+    start = time.perf_counter()
+    step_results: list[StepResult] = []
+
+    for step in workflow.steps:
+        params = resolve_step_dependency(step, step_results)
+        result = await _execute_single_skill(step.skill_id, principal, session_state, scan_id, target_language, params)
+        step_results.append(result)
+
+    combined = combine_step_answers(step_results)
+    total_llm = sum(1 for r in step_results if r.llm_called)
+    elapsed = int((time.perf_counter() - start) * 1000)
+
+    _log.info(
+        "workflow_executed steps=%d llm_calls=%d elapsed_ms=%d skills=%s",
+        len(step_results), total_llm, elapsed,
+        [r.skill_id for r in step_results],
+    )
+
+    return WorkflowResult(
+        steps=step_results,
+        combined_answer=combined,
+        total_elapsed_ms=elapsed,
+        total_llm_calls=total_llm,
+    )
+
+
 async def handle_chat(message: str, principal: Principal, conversation_id: str | None, scan_id: str | None) -> ChatResponse:
     start = time.perf_counter()
     conv_id = conversation_id or memory.new_conversation_id()
@@ -891,6 +1093,12 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
     intent_value = "general"
     used_tools: list[str] = []
     sources: list[SourceRef] = []
+    t_planner_done: float | None = None
+    t_tools_done: float | None = None
+    t_workflow_done: float | None = None
+    t_provider_done: float | None = None
+    t_translation_done: float | None = None
+    t_rendering_done: float | None = None
     try:
         validate_input(message, principal)
         history = await memory.load_history(principal.tenant_id, conv_id)
@@ -918,11 +1126,43 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
                 session_context_summary=_session_summary(next_session_state),
             )
         plan = await plan_request(message, session_state)
+        t_planner_done = time.perf_counter()
         intent_value = plan.intent
         if plan.plan_fixup:
             fixup_payload = dict(plan.plan_fixup)
             fixup_payload.update({"conversation_id": conv_id, "message_id": message_id})
             await audit.log_plan_fixup(principal, fixup_payload)
+
+        workflow = plan_workflow(message, plan.task_type, session_state)
+        if workflow and workflow.is_compound:
+            workflow_result = await _execute_workflow(workflow, principal, session_state, scan_id, target_language)
+            canonical_answer = validate_output(workflow_result.combined_answer, principal, [])
+            answer = await _finalize_visible_answer(canonical_answer, target_language)
+            used_tools = merge_tools_used(workflow_result.steps)
+            sources = merge_sources(workflow_result.steps)
+            next_session_state = _with_language_preference(session_state, principal, conv_id, target_language, message)
+            await save_session_context(principal, conv_id, next_session_state)
+            await memory.save_turn(principal.tenant_id, conv_id, message, answer, used_tools, [])
+            skill_names = [step.skill_id for step in workflow_result.steps]
+            provider_call_count = (1 if workflow_result.total_llm_calls > 0 else 0)
+            elapsed_ms_total = int((time.perf_counter() - start) * 1000)
+            await audit.log_interaction(
+                principal, conv_id, len(message), intent_value, used_tools, {}, len(answer),
+                elapsed_ms_total, len(sources), None, target_language,
+                task_type=plan.task_type,
+                provider_planning_called=False,
+                provider_final_called=workflow_result.total_llm_calls > 0,
+                final_answer_mode="compound_workflow",
+                provider_call_count=provider_call_count,
+                translator_called=False,
+                is_compound=True,
+                workflow_step_count=len(workflow_result.steps),
+                skill_names=skill_names,
+                elapsed_ms_total=elapsed_ms_total,
+                elapsed_ms_workflow=workflow_result.total_elapsed_ms,
+                elapsed_ms_rendering=int((time.perf_counter() - start) * 1000) - workflow_result.total_elapsed_ms if workflow_result.total_elapsed_ms else None,
+            )
+            return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=[s for s in sources if isinstance(s, SourceRef)], tools_used=used_tools, conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
 
         if _artifact_lookup_requested(message):
             artifact = (session_state or {}).get("latest_artifact") if isinstance(session_state, dict) else None
@@ -938,8 +1178,6 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
         if plan.task_type in {"artifact_export", "report_generation", "report", "export"}:
             try:
                 artifact = await asyncio.to_thread(create_report_artifact, principal, session_state, scan_id)
-                if asyncio.iscoroutine(artifact):
-                    artifact = await artifact
             except ArtifactError as exc:
                 canonical_answer = f"I could not create a report artifact: {exc}"
                 answer = await _finalize_visible_answer(canonical_answer, target_language)
@@ -968,8 +1206,7 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
             return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=[], tools_used=[], conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
 
         if plan.task_type == "clarification":
-            canonical_answer = "What should I use as the context: a scan, finding, alert, or remediation item?"
-            answer = await _finalize_visible_answer(canonical_answer, target_language)
+            answer = _clarification_answer(target_language)
             await memory.save_turn(principal.tenant_id, conv_id, message, answer, [], [])
             _trace_plan(conv_id, message, plan, [], False, False, "fallback")
             await audit.log_interaction(principal, conv_id, len(message), intent_value, [], {}, len(answer), int((time.perf_counter() - start) * 1000), 0, None, target_language)
@@ -999,14 +1236,85 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
             next_session_state = _with_language_preference(next_session_state, principal, conv_id, target_language, message)
             await save_session_context(principal, conv_id, next_session_state)
             _trace_plan(conv_id, message, plan, used_tools, False, True, "deterministic_functional")
-            await audit.log_interaction(principal, conv_id, len(message), intent_value, used_tools, _tool_counts(tool_results), len(answer), int((time.perf_counter() - start) * 1000), len(sources), None, target_language)
+            total_ms = int((time.perf_counter() - start) * 1000)
+            await audit.log_interaction(
+                principal, conv_id, len(message), intent_value, used_tools, _tool_counts(tool_results),
+                len(answer), total_ms, len(sources), None, target_language,
+                task_type=plan.task_type,
+                provider_planning_called=False,
+                provider_final_called=False,
+                final_answer_mode="deterministic_functional",
+                provider_call_count=0,
+                translator_called=target_language == "az",
+                elapsed_ms_total=total_ms,
+                elapsed_ms_planner=int((t_planner_done - start) * 1000) if t_planner_done else None,
+                elapsed_ms_tools=int((t_tools_done - start) * 1000) if t_tools_done else None,
+            )
+            return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=sources, tools_used=used_tools, conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
+
+        if plan.task_type == "list_plus_remediation":
+            severity_value = _severity_from_message(message) or "CRITICAL"
+            limit = plan.requested_limit or 3
+            try:
+                tool_result = await tools.get_findings_by_severity(principal, severity_value, limit=limit)
+                t_tools_done = time.perf_counter()
+            except NoEvidenceError:
+                return await _fallback_response(principal, conv_id, message, intent_value, used_tools, start)
+            tool_results = [tool_result]
+            used_tools = [tool_result.tool_name]
+            sources = _sources(tool_results)
+            payload = _payload(tool_result)
+            items = (payload.get("results") or [])[:limit]
+            if not items:
+                canonical_answer = fallback_answer("en")
+            else:
+                from backend.copilot.skill_renderers import render_list_plus_remediation
+                canonical_answer = render_list_plus_remediation(items, payload.get("scan_id"), "en")
+            canonical_answer = validate_output(canonical_answer, principal, tool_results)
+            answer = await _finalize_visible_answer(canonical_answer, target_language)
+            await memory.save_turn(principal.tenant_id, conv_id, message, answer, used_tools, [source.model_dump() for source in sources])
+            next_session_state = build_context(principal, conv_id, intent_value, target_language, tool_results, answer)
+            next_session_state = _merge_language_lock(next_session_state, session_state)
+            next_session_state = _with_language_preference(next_session_state, principal, conv_id, target_language, message)
+            await save_session_context(principal, conv_id, next_session_state)
+            _trace_plan(conv_id, message, plan, used_tools, False, True, "list_plus_remediation")
+            total_ms = int((time.perf_counter() - start) * 1000)
+            await audit.log_interaction(
+                principal, conv_id, len(message), intent_value, used_tools, _tool_counts(tool_results),
+                len(answer), total_ms, len(sources), None, target_language,
+                task_type=plan.task_type,
+                provider_planning_called=False,
+                provider_final_called=False,
+                final_answer_mode="list_plus_remediation",
+                provider_call_count=0,
+                translator_called=target_language == "az",
+                elapsed_ms_total=total_ms,
+                elapsed_ms_planner=int((t_planner_done - start) * 1000) if t_planner_done else None,
+                elapsed_ms_tools=int((t_tools_done - start) * 1000) if t_tools_done else None,
+            )
             return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=sources, tools_used=used_tools, conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
 
         if plan.task_type in SELECTED_ITEM_TASKS:
+            if plan.task_type in REMEDIATION_TASKS:
+                plural_items = _resolve_plan_items(session_state, plan, message)
+                if len(plural_items) > 1:
+                    from backend.copilot.skill_renderers import render_list_plus_remediation
+                    limit = plan.requested_limit or len(plural_items)
+                    scan_id = session_state.get("last_scan_id") if session_state else None
+                    canonical_answer = render_list_plus_remediation(plural_items[:limit], scan_id, "en")
+                    canonical_answer = validate_output(canonical_answer, principal, [])
+                    answer = await _finalize_visible_answer(canonical_answer, target_language)
+                    await memory.save_turn(principal.tenant_id, conv_id, message, answer, [], [])
+                    next_session_state = _merge_previous_list_context({}, session_state)
+                    next_session_state = _merge_language_lock(next_session_state, session_state)
+                    next_session_state = _with_language_preference(next_session_state, principal, conv_id, target_language, message)
+                    await save_session_context(principal, conv_id, next_session_state)
+                    _trace_plan(conv_id, message, plan, [], False, True, "plural_remediation_followup")
+                    await audit.log_interaction(principal, conv_id, len(message), intent_value, [], {}, len(answer), int((time.perf_counter() - start) * 1000), 0, None, target_language)
+                    return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=[], tools_used=[], conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
             selected_item = _resolve_plan_item(session_state, plan)
             if not selected_item:
-                canonical_answer = "What should I use as the context: a scan, finding, alert, or remediation item?"
-                answer = await _finalize_visible_answer(canonical_answer, target_language)
+                answer = _clarification_answer(target_language)
                 await memory.save_turn(principal.tenant_id, conv_id, message, answer, [], [])
                 _trace_plan(conv_id, message, plan, [], False, False, "fallback")
                 await audit.log_interaction(principal, conv_id, len(message), intent_value, [], {}, len(answer), int((time.perf_counter() - start) * 1000), 0, None, target_language)
@@ -1036,9 +1344,10 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
         intent = _intent_for_plan(plan, message)
         intent_value = plan.intent or intent.intent
         tool_results = await execute_tools(intent, principal, message, scan_id, plan.requested_limit)
+        t_tools_done = time.perf_counter()
         used_tools = [result.tool_name for result in tool_results]
         if plan.task_type in LIST_TASKS | CORRECTION_TASKS and any(result.tool_name == "get_findings_by_severity" for result in tool_results):
-            canonical_answer = _render_critical_findings(tool_results, "en", plan.requested_limit or _requested_limit(message, 5), repair=plan.task_type in CORRECTION_TASKS and metadata.intent == "complaint_or_misunderstanding")
+            canonical_answer = _render_critical_findings(tool_results, "en", plan.requested_limit or planner_requested_limit(message) or 5, repair=plan.task_type in CORRECTION_TASKS and metadata.intent == "complaint_or_misunderstanding")
             final_answer_mode = "deterministic_list"
             provider_final_called = False
             if not canonical_answer:
@@ -1056,7 +1365,20 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
         next_session_state = _with_language_preference(next_session_state, principal, conv_id, target_language, message)
         await save_session_context(principal, conv_id, next_session_state)
         _trace_plan(conv_id, message, plan, used_tools, provider_final_called, True, final_answer_mode)
-        await audit.log_interaction(principal, conv_id, len(message), intent_value, used_tools, _tool_counts(tool_results), len(answer), int((time.perf_counter() - start) * 1000), len(sources), None, target_language)
+        total_ms = int((time.perf_counter() - start) * 1000)
+        await audit.log_interaction(
+            principal, conv_id, len(message), intent_value, used_tools, _tool_counts(tool_results),
+            len(answer), total_ms, len(sources), None, target_language,
+            task_type=plan.task_type,
+            provider_planning_called=plan.provider_planning_called,
+            provider_final_called=provider_final_called,
+            final_answer_mode=final_answer_mode,
+            provider_call_count=(1 if provider_final_called or plan.provider_planning_called else 0),
+            translator_called=target_language == "az",
+            elapsed_ms_total=total_ms,
+            elapsed_ms_planner=int((t_planner_done - start) * 1000) if t_planner_done else None,
+            elapsed_ms_tools=int((t_tools_done - start) * 1000) if t_tools_done else None,
+        )
         return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=sources, tools_used=used_tools, conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
     except NoEvidenceError:
         return await _fallback_response(principal, conv_id, message, intent_value, used_tools, start)

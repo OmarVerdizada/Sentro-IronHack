@@ -3506,29 +3506,6 @@ progress::-moz-progress-bar {
   white-space: pre-wrap;
 }
 
-.copilot-feedback {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.copilot-feedback button {
-  width: 28px;
-  height: 26px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.copilot-feedback button:disabled {
-  cursor: default;
-}
-
 .copilot-message-meta,
 .copilot-meta {
   margin-top: 8px;

@@ -107,6 +107,20 @@ BROKEN_AZ_FRAGMENTS = {
     "qiziqliq",
     "vuruları",
     "vurular",
+    "lütfen",
+    "lutfen",
+    "buraxılıram",
+    "buraxiliram",
+    "başa təsir etdim",
+    "basa tesir etdim",
+    "tələb etdiyiniz üç qeyd",
+    "teleb etdiyiniz uc qeyd",
+    "yardım etmək üçün buraxılıram",
+    "yardim etmek ucun buraxiliram",
+    "nə deməkdən danışın",
+    "ne demekden danisin",
+    "yardımcı olurum",
+    "yardimci olurum",
 }
 
 BROKEN_AZ_FRAGMENTS.update({repair_mojibake(item) for item in list(BROKEN_AZ_FRAGMENTS)})

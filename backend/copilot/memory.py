@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from backend.store import DATA_DIR
+
+COPILOT_MEMORY_MAX_LINES = int(os.getenv("COPILOT_MEMORY_MAX_LINES", "500"))
+COPILOT_MEMORY_MAX_BYTES = int(os.getenv("COPILOT_MEMORY_MAX_BYTES", "2097152"))
 
 
 def _safe(value: str) -> str:
@@ -19,6 +24,33 @@ def _conversation_path(tenant_id: str, conversation_id: str) -> Path:
 
 def new_conversation_id() -> str:
     return "conv-" + uuid4().hex[:12]
+
+
+def _needs_rotation(path: Path) -> bool:
+    if not path.exists():
+        return False
+    if path.stat().st_size > COPILOT_MEMORY_MAX_BYTES:
+        return True
+    with path.open("r", encoding="utf-8") as f:
+        line_count = sum(1 for _ in f)
+    return line_count > COPILOT_MEMORY_MAX_LINES
+
+
+def _rotate(path: Path) -> None:
+    with path.open("r", encoding="utf-8") as f:
+        lines = [line for line in f if line.strip()]
+    if len(lines) <= COPILOT_MEMORY_MAX_LINES:
+        return
+    trimmed = lines[-COPILOT_MEMORY_MAX_LINES:]
+    dirname = path.parent
+    dirname.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=dirname, delete=False, suffix=".tmp") as tmp:
+        tmp.writelines(trimmed)
+        tmp_path = Path(tmp.name)
+    try:
+        tmp_path.replace(path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
 
 
 async def load_history(tenant_id: str, conversation_id: str, max_turns: int = 6) -> list[dict]:
@@ -45,6 +77,8 @@ async def save_turn(tenant_id: str, conversation_id: str, user_message: str, ass
 
     def write() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if _needs_rotation(path):
+            _rotate(path)
         with path.open("a", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable
 
 from backend.copilot.az_vocabulary import apply_az_corrections, apply_az_security_vocabulary, az_quality_failed, az_translation_quality_failed
 from backend.copilot.guardrails import FALLBACK_ANSWER, FALLBACK_ANSWER_AZ, clean_answer_text
 from backend.copilot.llm_client import LLMError, call_ollama
+
+_log = logging.getLogger(__name__)
 
 
 AZ_QUALITY_FALLBACK_NOTE = (
@@ -27,6 +30,7 @@ Provider = Callable[..., Awaitable[str]]
 
 
 TRANSLATION_SYSTEM = (
+    "/no_think\n\n"
     "You are a professional Azerbaijani translator for cybersecurity and DSPM content. "
     "Translate English into correct, natural Azerbaijani. Output only the Azerbaijani translation."
 )
@@ -73,6 +77,12 @@ def deterministic_az_translation(english_text: str) -> str | None:
         return "Azərbaycanca cavab verəcəyəm."
     if text == "I will answer in English.":
         return "İngiliscə cavab verəcəyəm."
+    if text.startswith("Mən bacarıram:") or text.startswith("M\u0259n bacarıram:"):
+        return text
+    if text.startswith("Mən DSPM Köməkçisiyəm"):
+        return text
+    if text.startswith("Bəli, işləyirəm"):
+        return text
 
     lines = text.splitlines()
     translated: list[str] = []
@@ -182,4 +192,5 @@ async def translate_to_azerbaijani(english_text: str, provider: Provider = call_
     except LLMError:
         pass
 
-    return f"{AZ_QUALITY_FALLBACK_NOTE}\n\n{canonical}"
+    _log.warning("AZ translation failed quality checks twice; returning English text. %s", AZ_QUALITY_FALLBACK_NOTE)
+    return canonical

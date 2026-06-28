@@ -32,6 +32,29 @@ def _escape_pdf_text(value: str) -> str:
     return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+# Azerbaijani/Latin-extended characters that cannot be represented in Latin-1.
+# Transliterate to ASCII equivalents before encoding to avoid silent '?' replacement.
+_AZ_TO_ASCII: dict[str, str] = {
+    "ə": "e", "Ə": "E",
+    "ı": "i", "İ": "I",
+    "ğ": "g", "Ğ": "G",
+    "ş": "s", "Ş": "S",
+    "ç": "c", "Ç": "C",
+    "ö": "o", "Ö": "O",
+    "ü": "u", "Ü": "U",
+}
+
+
+def _transliterate_for_pdf(text: str) -> str:
+    """Replace extended Latin characters that Latin-1 cannot encode.
+
+    This prevents silent ``?`` corruption for Azerbaijani text in generated PDFs.
+    """
+    for char, replacement in _AZ_TO_ASCII.items():
+        text = text.replace(char, replacement)
+    return text
+
+
 def _wrap_lines(text: str, width: int = 92) -> list[str]:
     lines: list[str] = []
     for raw in text.splitlines() or [""]:
@@ -47,13 +70,24 @@ def _wrap_lines(text: str, width: int = 92) -> list[str]:
     return lines
 
 
-def _write_simple_pdf(path: Path, title: str, body: str) -> None:
-    lines = _wrap_lines(f"{title}\n\n{body}")[:90]
+def _write_simple_pdf(path: Path, title: str, body: str, truncated: bool = False) -> dict:
+    all_lines = _wrap_lines(f"{title}\n\n{body}")
+    original_count = len(all_lines)
+    will_truncate = original_count > 90
+    lines = all_lines[:90]
+    included_count = len(lines)
+    if will_truncate:
+        notice = f"[Report truncated. Full content available in HTML version. Original: {original_count} lines, included: {included_count} lines.]"
+        if lines:
+            lines[-1] = notice
+        else:
+            lines.append(notice)
     commands = ["BT", "/F1 10 Tf", "50 780 Td", "14 TL"]
     for index, line in enumerate(lines):
         if index:
             commands.append("T*")
-        encoded = _escape_pdf_text(line).encode("latin-1", "replace").decode("latin-1")
+        transliterated = _transliterate_for_pdf(line)
+        encoded = _escape_pdf_text(transliterated).encode("latin-1", "replace").decode("latin-1")
         commands.append(f"({encoded}) Tj")
     commands.append("ET")
     stream = "\n".join(commands).encode("latin-1", "replace")
@@ -80,6 +114,7 @@ def _write_simple_pdf(path: Path, title: str, body: str) -> None:
         f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode("ascii")
     )
     path.write_bytes(bytes(payload))
+    return {"truncated": will_truncate, "original_line_count": original_count, "included_line_count": min(included_count, 90)}
 
 
 def _report_body(report: dict, session_context: dict | None) -> str:
@@ -144,17 +179,23 @@ def create_report_artifact(principal: Principal, session_context: dict | None, s
     title = "DSPM Copilot Report"
     body = _report_body(report, session_context)
     html_path.write_text(_render_html(title, body), encoding="utf-8")
-    _write_simple_pdf(pdf_path, title, body)
+    pdf_info = _write_simple_pdf(pdf_path, title, body)
+    if not pdf_path.exists():
+        raise ArtifactError("Report generation failed. The file could not be written.")
     metadata = {
         "artifact_id": artifact_id,
         "type": "pdf",
         "filename": safe_filename,
         "download_url": f"/api/v1/copilot/artifacts/{artifact_id}",
+        "html_download_url": f"/api/v1/copilot/artifacts/{artifact_id}?format=html",
         "created_at": created_at,
         "source_scan_id": source_scan_id,
         "media_type": "application/pdf",
         "storage_filename": pdf_path.name,
         "html_storage_filename": html_path.name,
+        "truncated": pdf_info["truncated"],
+        "original_line_count": pdf_info["original_line_count"],
+        "included_line_count": pdf_info["included_line_count"],
     }
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     return {key: value for key, value in metadata.items() if key not in {"storage_filename", "html_storage_filename", "media_type"}}
@@ -173,11 +214,12 @@ def load_artifact_metadata(principal: Principal, artifact_id: str) -> dict | Non
     return data
 
 
-def artifact_file(principal: Principal, artifact_id: str) -> tuple[Path, dict] | None:
+def artifact_file(principal: Principal, artifact_id: str, format: str = "pdf") -> tuple[Path, dict] | None:
     metadata = load_artifact_metadata(principal, artifact_id)
     if not metadata:
         return None
-    filename = str(metadata.get("storage_filename") or "")
+    storage_key = "html_storage_filename" if format == "html" else "storage_filename"
+    filename = str(metadata.get(storage_key) or "")
     if not re.fullmatch(r"[a-f0-9]{32}\.(?:pdf|html)", filename):
         return None
     path = (_artifact_dir(principal) / filename).resolve()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,8 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from backend.copilot.artifacts import artifact_file
 from backend.copilot.llm_client import OLLAMA_MODEL, check_ollama
 from backend.copilot.memory import list_conversations, load_full_conversation
-from backend.copilot import audit
-from backend.copilot.schemas import ChatRequest, ChatResponse, FeedbackRequest, HealthResponse
+from backend.copilot.schemas import ChatRequest, ChatResponse, HealthResponse
 from backend.copilot.service import handle_chat, stream_chat
 from backend.copilot.tools import search_findings
 from backend.security import Principal, require_role
@@ -34,25 +34,6 @@ async def stream(payload: ChatRequest, principal: Principal = Depends(require_ro
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
-
-
-@router.post("/feedback")
-async def feedback(payload: FeedbackRequest, principal: Principal = Depends(require_role("viewer"))) -> dict:
-    if not payload.message_id or not str(payload.message_id).strip():
-        raise HTTPException(status_code=400, detail="message_id is required.")
-    if payload.rating not in {"up", "down"}:
-        raise HTTPException(status_code=400, detail="rating must be 'up' or 'down'.")
-    await audit.log_feedback(
-        principal,
-        {
-            "message_id": payload.message_id,
-            "conversation_id": payload.conversation_id,
-            "rating": payload.rating,
-            "task_type": payload.task_type,
-            "comment": payload.comment,
-        },
-    )
-    return {"status": "ok"}
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -79,19 +60,42 @@ async def conversation_detail(conversation_id: str, principal: Principal = Depen
 
 
 @router.get("/artifacts/{artifact_id}")
-async def download_artifact(artifact_id: str, principal: Principal = Depends(require_role("viewer"))) -> FileResponse:
-    artifact = artifact_file(principal, artifact_id)
+async def download_artifact(artifact_id: str, format: str = "pdf", principal: Principal = Depends(require_role("viewer"))) -> FileResponse:
+    if format not in ("pdf", "html"):
+        raise HTTPException(status_code=400, detail="Invalid format. Use 'pdf' or 'html'.")
+    artifact = artifact_file(principal, artifact_id, format)
     if artifact is None:
         raise HTTPException(status_code=404, detail="Copilot artifact was not found.")
     path, metadata = artifact
-    return FileResponse(
-        path,
-        media_type=str(metadata.get("media_type") or "application/octet-stream"),
-        filename=str(metadata.get("filename") or "copilot_artifact.pdf"),
-    )
+    media_type = "text/html; charset=utf-8" if format == "html" else str(metadata.get("media_type") or "application/octet-stream")
+    filename = str(metadata.get("filename") or "copilot_artifact.pdf")
+    if format == "html":
+        filename = filename.replace(".pdf", ".html")
+    return FileResponse(path, media_type=media_type, filename=filename)
 
 
 @router.post("/tools/search-findings")
-async def debug_search_findings(payload: ChatRequest, principal: Principal = Depends(require_role("analyst"))) -> dict:
-    result = await search_findings(principal, payload.message, scan_id=payload.scan_id)
-    return result.model_dump()
+async def debug_search_findings(
+    payload: ChatRequest,
+    principal: Principal = Depends(require_role("analyst")),
+) -> dict:
+    """Debug endpoint for searching findings — gated behind COPILOT_ENABLE_DEBUG_TOOLS."""
+    if not os.getenv("COPILOT_ENABLE_DEBUG_TOOLS", "").lower() in ("1", "true", "yes"):
+        raise HTTPException(status_code=403, detail="Debug tools are disabled")
+
+    try:
+        result = await search_findings(principal, payload.message, scan_id=payload.scan_id)
+        from backend.copilot.guardrails import clean_answer_text, LEAKED_INTERNAL_TEXT_RE, CREDENTIAL_RE, TENANT_RE
+        content = str(result.content)
+        content = clean_answer_text(content)
+        tenant_id = principal.tenant_id
+        def redact_other_tenants(match):
+            val = match.group(0)
+            return val if val == tenant_id else "[REDACTED]"
+        content = TENANT_RE.sub(redact_other_tenants, content)
+        content = CREDENTIAL_RE.sub(lambda m: f"{m.group(1)}=[REDACTED]", content)
+        content = LEAKED_INTERNAL_TEXT_RE.sub("[internal text removed]", content)
+        result.content = content
+        return result.model_dump()
+    except Exception as exc:  # pragma: no cover
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
