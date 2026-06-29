@@ -404,6 +404,102 @@ def render_list_plus_remediation(items: list[dict], scan_id: str | None, languag
     return "\n".join(lines)
 
 
+def _risk_explanation_for_types(risk_types: list[str], language: str) -> str:
+    normalized = {str(rt).lower() for rt in risk_types}
+    if language == "az":
+        if "private_key" in normalized:
+            return "private_key tapıntısı çox risklidir, çünki açar sızarsa sistemlərə icazəsiz giriş mümkün ola bilər."
+        if "jwt" in normalized:
+            return "JWT tapıntısı risklidir, çünki aktiv token ələ keçirilərsə istifadəçi və ya servis sessiyası sui-istifadə oluna bilər."
+        if {"password", "secret", "api_key", "aws_access_key", "azure_access_token"} & normalized:
+            return "Sirr və credential tapıntıları risklidir, çünki onlar hesab, servis və data girişini açıq qoya bilər."
+        if {"pii", "personal_data", "email", "phone_number"} & normalized:
+            return "PII tapıntısı risklidir, çünki şəxsi məlumatların icazəsiz paylaşımı hüquqi və məxfilik problemi yarada bilər."
+        return "Bu tapıntı yüksək risk yarada bilər, çünki həssas data və ya zəif access nəzarəti ilə bağlıdır."
+    if "private_key" in normalized:
+        return "A private_key finding is critical because a leaked key can allow unauthorized access to systems or data."
+    if "jwt" in normalized:
+        return "A JWT finding is risky because an active token can be abused as a user or service session."
+    if {"password", "secret", "api_key", "aws_access_key", "azure_access_token"} & normalized:
+        return "Secret or credential findings are risky because they can expose account, service, or data access."
+    if {"pii", "personal_data", "email", "phone_number"} & normalized:
+        return "PII findings are risky because unauthorized sharing can create privacy and compliance exposure."
+    return "This finding can create material risk because it involves sensitive data or weak access control."
+
+
+def render_teach_dspm(items: list[dict] | None = None, language: str = "en", topic: str | None = None) -> str:
+    items = items or []
+    first = items[0] if items else {}
+    risk_types = _extract_risk_types(first) if first else ([topic] if topic else [])
+    example_name = first.get("name") or first.get("path") or "the selected finding"
+    recommendation = _recommendation_for_types(risk_types, language)
+    risk_text = _risk_explanation_for_types(risk_types, language)
+
+    if language == "az":
+        lines = [
+            "Qısa izah:",
+            risk_text,
+            "",
+            "Niyə vacibdir:",
+            "Bu tip tapıntılar data sızması, icazəsiz giriş və compliance riski yarada bilər. Copilot yalnız mövcud DSPM sübutuna əsaslanır və remediation-un tamamlandığını iddia etmir.",
+            "",
+            "Addım-addım nə etməli:",
+            "1. Tapıntının faylını və risk tipini yoxlayın.",
+            "2. Açıq sirr, token və ya açarı dərhal rotate/revoke edin.",
+            "3. Həssas dəyəri fayldan çıxarın və secret manager istifadə edin.",
+            "4. Fayl paylaşımını və access-i least-privilege prinsipinə endirin.",
+            "5. Növbəti skanda tapıntının artıq görünmədiyini yoxlayın.",
+            "",
+            "Məsələn bu tapıntıda:",
+            f"{example_name}: {recommendation}.",
+            "",
+            "Yoxlama siyahısı:",
+            "- Secret/token rotate edilib",
+            "- Fayldan həssas dəyər silinib",
+            "- Access məhdudlaşdırılıb",
+            "- Növbəti skanla təsdiqlənib",
+            "",
+            "Kiçik test:",
+            "Əgər private key repoda tapılıbsa, ilk addım onu sadəcə silmək yox, əvvəlcə rotate/revoke etməkdir.",
+        ]
+    else:
+        lines = [
+            "Quick explanation:",
+            risk_text,
+            "",
+            "Why it matters:",
+            "These findings can create data exposure, unauthorized access, and compliance risk. Copilot uses available DSPM evidence only and does not claim remediation is complete.",
+            "",
+            "Step-by-step:",
+            "1. Confirm the file and risk type.",
+            "2. Rotate or revoke the exposed secret, token, or key immediately.",
+            "3. Remove the sensitive value from the file and move it to a secret manager.",
+            "4. Reduce sharing and access to least privilege.",
+            "5. Verify the finding is gone in the next scan.",
+            "",
+            "In this finding:",
+            f"{example_name}: {recommendation}.",
+            "",
+            "Checklist:",
+            "- Secret/token rotated",
+            "- Sensitive value removed from the file",
+            "- Access restricted",
+            "- Next scan confirms the fix",
+            "",
+            "Quick check:",
+            "If a private key is found in a repository, the first step is not only deleting it; rotate or revoke it first.",
+        ]
+    if len(items) > 1:
+        if language == "az":
+            lines.insert(0, f"Bu izah göstərilən {len(items)} tapıntıya tətbiq olunur.")
+        else:
+            lines.insert(0, f"This guidance applies to the {len(items)} findings shown.")
+    return "\n".join(lines)
+
+
+SKILL_RENDERERS["render_teach_dspm"] = render_teach_dspm
+
+
 def get_renderer(renderer_name: str | None):
     if not renderer_name:
         return None

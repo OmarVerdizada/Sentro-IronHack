@@ -100,10 +100,45 @@ _SORT_BY_TIME_RE = re.compile(
     re.IGNORECASE,
 )
 
+_TEACH_RE = re.compile(
+    r"\b(?:teach|teach\s+me|step\s+by\s+step|walk\s+me\s+through|how\s+to\s+fix|"
+    r"what\s+does\s+this\s+mean|beginner|learn|oyret|oyredici|addim\s+addim|"
+    r"basa\s+sal|sade\s+dille|ne\s+demekdir|nece\s+duzeltmek|nece\s+edim)\b",
+    re.IGNORECASE,
+)
+
+_REMEDIATION_RE = re.compile(
+    r"\b(?:recommend|recommendation|recommendations|remediation|remediate|fix|"
+    r"what\s+should\s+i\s+do|what\s+can\s+i\s+do|ne\s+etmeliyem|neler\s+etmeliyem|"
+    r"tovsiye|duzelis|hell)\b",
+    re.IGNORECASE,
+)
+
+_RISK_RE = re.compile(
+    r"\b(?:risk|risky|why|explain\s+why|niye|niyə|riskli|riskini|riskleri)\b",
+    re.IGNORECASE,
+)
+
 _SON_SKAN_RE = re.compile(
     r"\b(?:son\s+skan|sonuncu\s+skan|ən\s+son\s+skan|keçən\s+skan|evvelki\s+skan|əvvəlki\s+skan)\b",
     re.IGNORECASE,
 )
+
+
+def _requested_limit(message: str) -> int | None:
+    text = normalize_message(message)
+    number_words = {
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "bir": 1, "iki": 2, "uc": 3, "üç": 3, "dord": 4, "bes": 5,
+    }
+    for word, value in number_words.items():
+        if re.search(rf"\b{re.escape(word)}\b", text):
+            return value
+    m = re.search(r"\b(?:last|top|son)?\s*(\d{1,2})\s*(?:critical|kritik|alert|tapinti|finding)", text)
+    if m:
+        value = int(m.group(1))
+        return max(1, min(value, 20))
+    return None
 
 
 def detect_compound_intents(message: str) -> list[str]:
@@ -117,7 +152,12 @@ def detect_compound_intents(message: str) -> list[str]:
             seen.add(sid)
             intents.append(sid)
 
-    if _LIST_CRITICAL_RE.search(message):
+    list_requested = bool(_LIST_CRITICAL_RE.search(message)) or (
+        ("critical" in text or "kritik" in text)
+        and any(term in text for term in ("alert", "alerti", "tapinti", "finding", "findings"))
+        and any(term in text for term in ("show", "list", "give", "goster", "ver", "tap", "mene"))
+    )
+    if list_requested:
         _add("sk_critical_findings_list")
 
     if _DASHBOARD_RE.search(message):
@@ -145,6 +185,9 @@ def detect_compound_intents(message: str) -> list[str]:
     if _SORT_BY_TIME_RE.search(message):
         _add("sk_sort_by_time")
 
+    if _TEACH_RE.search(text) or (_REMEDIATION_RE.search(text) and _RISK_RE.search(text) and list_requested):
+        _add("sk_teach_dspm")
+
     return intents
 
 
@@ -169,6 +212,18 @@ def plan_workflow(message: str, task_type: str, session_context: dict | None = N
     Returns None if the message is a single-skill request (caller falls back to existing path).
     """
     compound_skills = detect_compound_intents(message)
+    if (
+        task_type in {
+        "critical_finding_details",
+        "critical_finding_remediation",
+        "critical_finding_risk_explanation",
+        "finding_history",
+        "remediation_status",
+        "compliance_mapping",
+        }
+        and not {"sk_critical_findings_list", "sk_teach_dspm"}.issubset(set(compound_skills))
+    ):
+        return None
 
     if len(compound_skills) <= 1:
         return None
@@ -197,6 +252,9 @@ def plan_workflow(message: str, task_type: str, session_context: dict | None = N
 
         if skill_id == "sk_critical_findings_list":
             list_step_index = i
+            limit = _requested_limit(message)
+            if limit is not None:
+                params["requested_limit"] = limit
 
         if skill_id == "sk_scan_comparison":
             compare_step_index = i
@@ -214,6 +272,14 @@ def plan_workflow(message: str, task_type: str, session_context: dict | None = N
 
         if skill_id == "sk_critical_findings_list":
             list_step_index = i
+
+        if skill_id == "sk_teach_dspm":
+            if list_step_index is not None:
+                depends = list_step_index
+                consumes = "all_results"
+            elif steps:
+                depends = len(steps) - 1
+                consumes = "all_results"
 
         steps.append(WorkflowStep(skill_id=skill_id, params=params, depends_on=depends, consumes=consumes))
 

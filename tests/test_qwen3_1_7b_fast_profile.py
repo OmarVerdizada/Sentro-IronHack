@@ -257,14 +257,13 @@ class TestNoBrokenAZ(unittest.TestCase):
                 )
 
     def test_no_blocked_phrases_in_canned_list(self):
-        for entry in CANNED:
-            if "az" in entry:
-                words = set(entry["az"].lower().split())
+        for family in CANNED_FAMILIES:
+            for variant in family.az:
+                words = set(variant.lower().split())
                 found = self.BLOCKED_PHRASES.intersection(words)
                 self.assertEqual(
                     len(found), 0,
-                    f"Entry {entry['patterns'][0] if entry.get('patterns') else 'unknown'} "
-                    f"contains blocked phrase(s) {found}"
+                    f"Family {family.id} contains blocked phrase(s) {found}"
                 )
 
     def test_greeting_az_variants_are_natural(self):

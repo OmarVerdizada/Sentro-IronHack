@@ -50,6 +50,9 @@ async def log_interaction(
     elapsed_ms_provider_final: int | None = None,
     elapsed_ms_translation: int | None = None,
     elapsed_ms_rendering: int | None = None,
+    teaching_mode: bool | None = None,
+    teaching_topic: str | None = None,
+    tasks_dropped: list[str] | None = None,
 ) -> None:
     entry = {
         "conversation_id": conversation_id,
@@ -65,10 +68,8 @@ async def log_interaction(
     }
     if task_type is not None:
         entry["task_type"] = task_type
-    if provider_planning_called:
-        entry["provider_planning_called"] = True
-    if provider_final_called:
-        entry["provider_final_called"] = True
+    entry["provider_planning_called"] = bool(provider_planning_called)
+    entry["provider_final_called"] = bool(provider_final_called)
     if final_answer_mode is not None:
         entry["final_answer_mode"] = final_answer_mode
     if provider_call_count is not None:
@@ -101,6 +102,12 @@ async def log_interaction(
         entry["elapsed_ms_translation"] = elapsed_ms_translation
     if elapsed_ms_rendering is not None:
         entry["elapsed_ms_rendering"] = elapsed_ms_rendering
+    if teaching_mode is not None:
+        entry["teaching_mode"] = teaching_mode
+    if teaching_topic is not None:
+        entry["teaching_topic"] = _safe_text(teaching_topic, 80)
+    if tasks_dropped is not None:
+        entry["tasks_dropped"] = [_safe_text(item, 120) for item in tasks_dropped[:10]]
     audit(
         principal.tenant_id,
         principal.subject,

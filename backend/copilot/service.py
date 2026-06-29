@@ -1049,6 +1049,16 @@ async def _execute_single_skill(skill_id: str, principal: Principal, session_sta
                 tool_results=[], tools_used=[],
                 elapsed_ms=int((time.perf_counter() - start) * 1000),
             )
+        if skill_id == "sk_teach_dspm":
+            all_items = params.get("_all_previous_items") or []
+            topic = params.get("topic")
+            from backend.copilot.skill_renderers import render_teach_dspm
+            rendered = render_teach_dspm(all_items, target_language, topic=topic)
+            return StepResult(
+                skill_id=skill_id, answer=rendered,
+                tool_results=[], tools_used=[],
+                elapsed_ms=int((time.perf_counter() - start) * 1000),
+            )
         return StepResult(skill_id=skill_id, answer="", error="unimplemented_skill")
     except NoEvidenceError:
         return StepResult(skill_id=skill_id, answer=fallback_answer("en"), error="no_evidence", elapsed_ms=int((time.perf_counter() - start) * 1000))
@@ -1107,17 +1117,27 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
         target_language = _resolve_answer_language(message, metadata.language, session_state)
         canonical_metadata = _metadata_with_answer_language(metadata, "en")
         message_id = f"msg-{uuid.uuid4().hex[:16]}"
-        canned_answer = get_canned_response(message, target_language)
+        canned_answer = get_canned_response(message, target_language, session_id=conv_id)
         if canned_answer:
-            intent_value = metadata.intent if metadata.intent in {"small_talk", "capability_help"} else "small_talk"
+            intent_value = metadata.intent if metadata.intent in {"small_talk", "capability_help", "complaint_or_misunderstanding"} else "small_talk"
+            task_value = "complaint" if intent_value == "complaint_or_misunderstanding" else intent_value
             next_session_state = _with_language_preference(session_state, principal, conv_id, target_language, message)
             await save_session_context(principal, conv_id, next_session_state)
             await memory.save_turn(principal.tenant_id, conv_id, message, canned_answer, [], [])
-            await audit.log_interaction(principal, conv_id, len(message), intent_value, [], {}, len(canned_answer), int((time.perf_counter() - start) * 1000), 0, None, target_language)
+            await audit.log_interaction(
+                principal, conv_id, len(message), intent_value, [], {}, len(canned_answer),
+                int((time.perf_counter() - start) * 1000), 0, None, target_language,
+                task_type=task_value,
+                provider_planning_called=False,
+                provider_final_called=False,
+                final_answer_mode="canned_variant",
+                provider_call_count=0,
+                translator_called=False,
+            )
             return ChatResponse(
                 answer=canned_answer,
                 intent=intent_value,
-                task_type=intent_value,
+                task_type=task_value,
                 language=target_language,
                 sources=[],
                 tools_used=[],
@@ -1136,13 +1156,17 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
         workflow = plan_workflow(message, plan.task_type, session_state)
         if workflow and workflow.is_compound:
             workflow_result = await _execute_workflow(workflow, principal, session_state, scan_id, target_language)
-            canonical_answer = validate_output(workflow_result.combined_answer, principal, [])
+            workflow_tool_results = [tool_result for step in workflow_result.steps for tool_result in step.tool_results]
+            canonical_answer = validate_output(workflow_result.combined_answer, principal, workflow_tool_results)
             answer = await _finalize_visible_answer(canonical_answer, target_language)
             used_tools = merge_tools_used(workflow_result.steps)
             sources = merge_sources(workflow_result.steps)
-            next_session_state = _with_language_preference(session_state, principal, conv_id, target_language, message)
+            next_session_state = build_context(principal, conv_id, intent_value, target_language, workflow_tool_results, answer)
+            next_session_state = _merge_previous_list_context(next_session_state, session_state)
+            next_session_state = _merge_language_lock(next_session_state, session_state)
+            next_session_state = _with_language_preference(next_session_state, principal, conv_id, target_language, message)
             await save_session_context(principal, conv_id, next_session_state)
-            await memory.save_turn(principal.tenant_id, conv_id, message, answer, used_tools, [])
+            await memory.save_turn(principal.tenant_id, conv_id, message, answer, used_tools, [source.model_dump() for source in sources if isinstance(source, SourceRef)])
             skill_names = [step.skill_id for step in workflow_result.steps]
             provider_call_count = (1 if workflow_result.total_llm_calls > 0 else 0)
             elapsed_ms_total = int((time.perf_counter() - start) * 1000)
@@ -1158,11 +1182,40 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
                 is_compound=True,
                 workflow_step_count=len(workflow_result.steps),
                 skill_names=skill_names,
+                teaching_mode="sk_teach_dspm" in skill_names,
+                teaching_topic="finding_remediation" if "sk_teach_dspm" in skill_names else None,
+                tasks_dropped=[],
                 elapsed_ms_total=elapsed_ms_total,
                 elapsed_ms_workflow=workflow_result.total_elapsed_ms,
                 elapsed_ms_rendering=int((time.perf_counter() - start) * 1000) - workflow_result.total_elapsed_ms if workflow_result.total_elapsed_ms else None,
             )
             return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=[s for s in sources if isinstance(s, SourceRef)], tools_used=used_tools, conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
+
+        if plan.task_type == "teaching":
+            text = normalize_message(message)
+            topic = "private_key" if "private key" in text or "private_key" in text else "secret"
+            from backend.copilot.skill_renderers import render_teach_dspm
+            canonical_answer = render_teach_dspm([], "en", topic=topic)
+            answer = await _finalize_visible_answer(clean_answer_text(canonical_answer), target_language)
+            next_session_state = _with_language_preference(session_state, principal, conv_id, target_language, message)
+            next_session_state["last_intent"] = "teaching"
+            next_session_state["last_teaching_topic"] = topic
+            await save_session_context(principal, conv_id, next_session_state)
+            await memory.save_turn(principal.tenant_id, conv_id, message, answer, [], [])
+            _trace_plan(conv_id, message, plan, [], False, False, "teaching")
+            await audit.log_interaction(
+                principal, conv_id, len(message), intent_value, [], {}, len(answer),
+                int((time.perf_counter() - start) * 1000), 0, None, target_language,
+                task_type=plan.task_type,
+                provider_planning_called=False,
+                provider_final_called=False,
+                final_answer_mode="teaching",
+                provider_call_count=0,
+                translator_called=target_language == "az",
+                teaching_mode=True,
+                teaching_topic=topic,
+            )
+            return ChatResponse(answer=answer, intent=intent_value, task_type=plan.task_type, language=target_language, sources=[], tools_used=[], conversation_id=conv_id, message_id=message_id, session_context_summary=_session_summary(next_session_state))
 
         if _artifact_lookup_requested(message):
             artifact = (session_state or {}).get("latest_artifact") if isinstance(session_state, dict) else None
@@ -1269,9 +1322,9 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
                 canonical_answer = fallback_answer("en")
             else:
                 from backend.copilot.skill_renderers import render_list_plus_remediation
-                canonical_answer = render_list_plus_remediation(items, payload.get("scan_id"), "en")
+                canonical_answer = render_list_plus_remediation(items, payload.get("scan_id"), target_language)
             canonical_answer = validate_output(canonical_answer, principal, tool_results)
-            answer = await _finalize_visible_answer(canonical_answer, target_language)
+            answer = clean_answer_text(canonical_answer) if target_language == "az" else await _finalize_visible_answer(canonical_answer, target_language)
             await memory.save_turn(principal.tenant_id, conv_id, message, answer, used_tools, [source.model_dump() for source in sources])
             next_session_state = build_context(principal, conv_id, intent_value, target_language, tool_results, answer)
             next_session_state = _merge_language_lock(next_session_state, session_state)
@@ -1287,7 +1340,7 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
                 provider_final_called=False,
                 final_answer_mode="list_plus_remediation",
                 provider_call_count=0,
-                translator_called=target_language == "az",
+                translator_called=False,
                 elapsed_ms_total=total_ms,
                 elapsed_ms_planner=int((t_planner_done - start) * 1000) if t_planner_done else None,
                 elapsed_ms_tools=int((t_tools_done - start) * 1000) if t_tools_done else None,
@@ -1301,9 +1354,9 @@ async def handle_chat(message: str, principal: Principal, conversation_id: str |
                     from backend.copilot.skill_renderers import render_list_plus_remediation
                     limit = plan.requested_limit or len(plural_items)
                     scan_id = session_state.get("last_scan_id") if session_state else None
-                    canonical_answer = render_list_plus_remediation(plural_items[:limit], scan_id, "en")
+                    canonical_answer = render_list_plus_remediation(plural_items[:limit], scan_id, target_language)
                     canonical_answer = validate_output(canonical_answer, principal, [])
-                    answer = await _finalize_visible_answer(canonical_answer, target_language)
+                    answer = clean_answer_text(canonical_answer) if target_language == "az" else await _finalize_visible_answer(canonical_answer, target_language)
                     await memory.save_turn(principal.tenant_id, conv_id, message, answer, [], [])
                     next_session_state = _merge_previous_list_context({}, session_state)
                     next_session_state = _merge_language_lock(next_session_state, session_state)
@@ -1411,13 +1464,16 @@ async def _error_response(principal: Principal, conversation_id: str, message: s
 
 
 async def stream_chat(message: str, principal: Principal, conversation_id: str | None, scan_id: str | None) -> AsyncIterator[dict]:
+    yield {"event": "status", "stage": "planning"}
+    yield {"event": "status", "stage": "retrieving_evidence"}
+    yield {"event": "status", "stage": "generating_answer"}
     response = await handle_chat(message, principal, conversation_id, scan_id)
     if response.error:
-        yield {"type": "error", **response.error}
+        yield {"event": "error", **response.error}
         return
-    yield {"type": "token", "content": response.answer or ""}
+    yield {"event": "token", "text": response.answer or ""}
     yield {
-        "type": "message_end",
+        "event": "done",
         "conversation_id": response.conversation_id,
         "intent": response.intent,
         "task_type": response.task_type,

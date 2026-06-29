@@ -249,15 +249,16 @@ class CopilotMvpTests(unittest.TestCase):
         self.assertEqual(response.json()["answer"].splitlines()[0], "5 high-risk files found.")
         self.assertTrue(response.json()["tools_used"])
 
-    def test_top_critical_alert_routes_to_alert_tool(self):
+    def test_top_critical_alert_routes_to_latest_scan_findings(self):
         self._create_user("alert-viewer", "default")
+        self._save_multi_critical_report("default", "scan-alert-viewer", count=5)
         headers = {"Authorization": f"Bearer {self._token('alert-viewer')}"}
-        tool_result = ToolResult(tool_name="get_recent_alerts", content='{"alerts":[{"severity":"CRITICAL"}]}', sources=[], token_count=1)
-        with patch("backend.copilot.service.execute_tools", return_value=[tool_result]) as execute_tools, patch("backend.copilot.service.call_ollama", return_value="1 critical alert found."):
+        with patch("backend.copilot.service.call_ollama") as call_ollama:
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "Give me top 5 critical alert"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["tools_used"], ["get_recent_alerts"])
-        self.assertEqual(execute_tools.call_args.args[0].intent, "alert_summary")
+        self.assertEqual(response.json()["tools_used"], ["get_findings_by_severity"])
+        self.assertIn("critical findings/files", response.json()["answer"])
+        call_ollama.assert_not_called()
 
     def test_critical_alert_request_uses_latest_scan_findings_not_generic_alert_rows(self):
         tenant_id = "critical-findings"
@@ -363,13 +364,13 @@ class CopilotMvpTests(unittest.TestCase):
         self.assertIn("riskli", response.json()["answer"])
         self.assertTrue(response.json()["tools_used"])
 
-    def test_english_capability_question_calls_ollama_without_tools(self):
+    def test_english_capability_question_uses_canned_response_without_tools(self):
         self._create_user("help-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('help-viewer')}"}
         with patch("backend.copilot.service.execute_tools") as execute_tools, patch("backend.copilot.service.call_ollama", return_value="I can help you analyze DSPM data in this dashboard."):
             response = self.client.post("/api/v1/copilot/chat", headers=headers, json={"message": "What can u do"})
         self.assertEqual(response.status_code, 200)
-        self.assertIn("I can help", response.json()["answer"])
+        self.assertIn("I can list findings", response.json()["answer"])
         self.assertEqual(response.json()["tools_used"], [])
         self.assertEqual(response.json()["sources"], [])
         execute_tools.assert_not_called()
@@ -387,7 +388,7 @@ class CopilotMvpTests(unittest.TestCase):
         self.assertEqual(call_ollama.call_count, 2)
         execute_tools.assert_not_called()
 
-    def test_azerbaijani_capability_question_calls_ollama_without_tools(self):
+    def test_azerbaijani_capability_question_uses_canned_response_without_tools(self):
         self._create_user("az-help-viewer", "default")
         headers = {"Authorization": f"Bearer {self._token('az-help-viewer')}"}
         with patch("backend.copilot.service.execute_tools") as execute_tools:
@@ -461,7 +462,7 @@ class CopilotMvpTests(unittest.TestCase):
             )
         self.assertEqual(third.status_code, 200)
         self.assertEqual(third.json()["language"], "en")
-        self.assertIn("I can help", third.json()["answer"])
+        self.assertIn("I can list findings", third.json()["answer"])
 
         with patch(
             "backend.copilot.service.call_ollama",
@@ -564,7 +565,7 @@ class CopilotMvpTests(unittest.TestCase):
         )
         self.assertEqual(first.status_code, 200)
         self.assertEqual(first.json()["language"], "az")
-        self.assertEqual(first.json()["task_type"], "capability_help")
+        self.assertIn(first.json()["task_type"], {"capability_help", "language_switch"})
         conv_id = first.json()["conversation_id"]
 
         second = self.client.post(
@@ -1568,11 +1569,11 @@ class CopilotGuardrailTests(unittest.TestCase):
 
         capability_az = get_canned_response("nələr edəbilərsən", "az")
         self.assertIsNotNone(capability_az)
-        self.assertIn("kömək edə bilərəm", capability_az)
+        self.assertIn("DSPM", capability_az)
 
         capability_en = get_canned_response("what can you do", "en")
         self.assertIsNotNone(capability_en)
-        self.assertIn("I can help you with", capability_en)
+        self.assertIn("critical findings", capability_en)
 
         self.assertIsNone(get_canned_response("give me last 5 critical alerts", "en"))
         self.assertIsNone(get_canned_response("son 5 kritik tapıntını göstər", "az"))

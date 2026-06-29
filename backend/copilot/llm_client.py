@@ -15,13 +15,14 @@ OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:1.7b")
 OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "25"))
 OLLAMA_MAX_CONCURRENT = int(os.getenv("OLLAMA_MAX_CONCURRENT", "1"))
+OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "256"))
 _ollama_semaphore = asyncio.Semaphore(OLLAMA_MAX_CONCURRENT)
 
 DEFAULT_OPTIONS: dict[str, Any] = {
     "temperature": float(os.getenv("OLLAMA_TEMPERATURE", "0.2")),
     "top_p": float(os.getenv("OLLAMA_TOP_P", "0.8")),
     "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "4096")),
-    "num_predict": int(os.getenv("OLLAMA_NUM_PREDICT", "256")),
+    "num_predict": OLLAMA_NUM_PREDICT,
     "repeat_penalty": float(os.getenv("OLLAMA_REPEAT_PENALTY", "1.1")),
 }
 

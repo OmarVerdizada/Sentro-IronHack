@@ -332,8 +332,9 @@ class TestLLMCallReduction(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertIn("deterministic", data.get("intent", ""))
-        self.assertFalse(data.get("tools_used"))
+        self.assertEqual(data.get("intent"), "critical_findings")
+        self.assertEqual(data.get("task_type"), "critical_findings_list")
+        self.assertEqual(data.get("tools_used"), ["get_findings_by_severity"])
 
     def test_list_plus_remediation_at_most_one_llm_call(self):
         resp = self.client.post(
@@ -357,7 +358,12 @@ class TestAuditLogFields(unittest.TestCase):
         import sqlite3
         audit_path = _audit_store_path("test-tenant")
         if audit_path.exists():
-            audit_path.unlink()
+            try:
+                audit_path.unlink()
+            except PermissionError:
+                with sqlite3.connect(audit_path) as conn:
+                    conn.execute("CREATE TABLE IF NOT EXISTS audit_log (conversation_id TEXT, entry TEXT)")
+                    conn.execute("DELETE FROM audit_log")
 
     def _chat_and_get_audit(self, message, scan_id="scan-005", conv_id="conv-audit-001"):
         resp = self.client.post(

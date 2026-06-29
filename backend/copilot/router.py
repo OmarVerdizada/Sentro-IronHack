@@ -31,6 +31,8 @@ async def chat(payload: ChatRequest, principal: Principal = Depends(require_role
 async def stream(payload: ChatRequest, principal: Principal = Depends(require_role("viewer"))) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         async for event in stream_chat(payload.message, principal, payload.conversation_id, payload.scan_id):
+            event_name = str(event.pop("event", event.get("type", "message")))
+            yield f"event: {event_name}\n"
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")

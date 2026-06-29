@@ -42,6 +42,7 @@ TaskType = Literal[
     "clarification",
     "general",
     "list_plus_remediation",
+    "teaching",
 ]
 
 
@@ -313,6 +314,11 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
     is_compliance_request = _has_any(text, ("gdpr", "compliance", "framework", "regulatory", "pci", "iso 27001", "soc 2", "violate"))
     is_severity_distribution_request = _has_any(text, ("high vs critical", "critical vs high", "severity distribution", "risk summary", "how many high", "how many critical"))
     is_random_finding_risk = bool(_RANDOM_FINDING_RISK_RE.search(message) or _RANDOM_FINDING_RISK_REVERSE.search(message))
+    is_teaching_request = _has_any(text, (
+        "teach", "teach me", "step by step", "how to fix", "what does this mean",
+        "oyret", "oyredici", "addim addim", "basa sal", "sade dille",
+        "ne demekdir", "nece duzeltmek", "nece duzeltmeliyem", "nece edim",
+    ))
 
     if any(phrase in text for phrase in (
         "ingilis dilinde danisaq", "english dilinde danisaq", "switch to english",
@@ -352,6 +358,17 @@ def heuristic_plan(message: str, metadata: LanguageIntent, context: dict | None,
         requires_final = True
         source = "latest_scan"
         limit = 1
+    elif (
+        is_teaching_request
+        and limit is None
+        and not any(term in text for term in ("critical", "kritik", "alert", "alerts"))
+        and any(term in text for term in ("private key", "private_key", "jwt", "secret", "api key", "api_key", "tapinti", "finding"))
+    ):
+        task = "teaching"
+        intent = "teaching"
+        requires_evidence = False
+        requires_final = False
+        source = "none"
     elif metadata.intent == "report_export" or "pdf" in text or "export" in text or "report" in text:
         task = "artifact_export" if "export" in text or "pdf" in text else "report_generation"
         intent = "report_export"
@@ -611,6 +628,7 @@ _HEURISTIC_TRUSTED_TASKS: set[str] = {
     "complaint",
     "language_switch",
     "list_plus_remediation",
+    "teaching",
 }
 
 

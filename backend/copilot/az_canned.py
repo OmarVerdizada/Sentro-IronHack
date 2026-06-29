@@ -74,7 +74,7 @@ CANNED_FAMILIES: list[CannedFamily] = [
             "I can answer DSPM questions using local scan evidence and deterministic tools where possible.",
         ],
         az=[
-            "Kritik tapıntıları göstərə, riskləri izah edə, tövsiyə verə və skanları müqayisə edə bilərəm.",
+            "Mən DSPM üzrə kömək edə bilərəm: kritik tapıntıları göstərə, riskləri izah edə, tövsiyə verə və skanları müqayisə edə bilərəm.",
             "Mən DSPM üzrə tapıntı siyahısı, risk izahı, remediation tövsiyəsi, skan müqayisəsi və hesabatlarda kömək edə bilərəm.",
             "Sizə kritik/high tapıntıları tapmaq, hər biri üçün tövsiyə vermək, scan nəticələrini müqayisə etmək və dashboard xülasəsi çıxarmaqda kömək edə bilərəm.",
         ],
@@ -96,6 +96,22 @@ CANNED_FAMILIES: list[CannedFamily] = [
         patterns=[r"^tamam$", r"^ok\b", r"^okay\b", r"^anladim", r"^basa dusdum", r"^got it", r"^understood", r"^clear"],
         en=["Got it. What would you like to do next?"],
         az=["Başa düşdüm. Növbəti nə etmək istəyirsiniz?"],
+    ),
+    CannedFamily(
+        id="complaint",
+        patterns=[
+            r"bu ne demekdi",
+            r"ne yazmisan",
+            r"anlamirsan",
+            r"basa dusmursen",
+            r"dediklerimi anlamirsan",
+            r"meni basa dusmursen",
+            r"wrong answer",
+            r"you are not understanding",
+            r"you do not understand",
+        ],
+        en=["Sorry, I misunderstood. Send the exact finding, file, or scan question and I will answer more directly."],
+        az=["Üzr istəyirəm, sizi düzgün başa düşmədim. Konkret finding, fayl və ya scan sualını yazın, daha dəqiq cavab verim."],
     ),
     CannedFamily(
         id="active",

@@ -19,6 +19,11 @@ def db_path() -> Path:
     return DB_PATH
 
 
+def _audit_store_path(tenant_id: str) -> Path:
+    safe_tenant = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in tenant_id)
+    return DB_PATH.parent / f"audit_{safe_tenant}.sqlite"
+
+
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
@@ -205,6 +210,30 @@ def audit(tenant_id: str, actor: str, action: str, detail: dict | None = None) -
                 """,
                 (tenant_id, timestamp, actor, action, json.dumps(detail or {}, ensure_ascii=False)),
             )
+        _write_legacy_audit_mirror(tenant_id, timestamp, actor, action, detail or {})
+
+
+def _write_legacy_audit_mirror(tenant_id: str, timestamp: str, actor: str, action: str, detail: dict) -> None:
+    path = _audit_store_path(tenant_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conversation_id = str(detail.get("conversation_id") or "")
+    entry = dict(detail)
+    entry.setdefault("timestamp", timestamp)
+    entry.setdefault("actor", actor)
+    entry.setdefault("action", action)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                conversation_id TEXT,
+                entry TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO audit_log (conversation_id, entry) VALUES (?, ?)",
+            (conversation_id, json.dumps(entry, ensure_ascii=False)),
+        )
 
 
 def save_scan_history(tenant_id: str, report: dict) -> str:

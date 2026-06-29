@@ -184,6 +184,16 @@ sk_finding_remediation = _reg(DSPMSkill(
     tags=("remediation", "finding", "advice"),
 ))
 
+sk_teach_dspm = _reg(DSPMSkill(
+    skill_id="sk_teach_dspm",
+    name="Guided DSPM Teaching",
+    mode="deterministic",
+    tools=(),
+    renderer="render_teach_dspm",
+    description="Teach DSPM concepts and remediation steps using available evidence",
+    tags=("teach", "guided", "remediation", "risk"),
+))
+
 # --- Workflow processing skills ---
 
 sk_critical_filter = _reg(DSPMSkill(
@@ -273,6 +283,8 @@ TASK_TO_SKILL: dict[str, str] = {
     "random_finding_risk": "sk_finding_risk_explanation",
     "critical_finding_remediation": "sk_finding_remediation",
     "remediation": "sk_finding_remediation",
+    "teaching": "sk_teach_dspm",
+    "guided_teaching": "sk_teach_dspm",
     "report_generation": "sk_report_generation",
     "artifact_export": "sk_report_generation",
     "report": "sk_report_generation",
