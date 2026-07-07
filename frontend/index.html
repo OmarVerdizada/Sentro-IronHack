@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>DSPM Command Center</title>
-    <link rel="stylesheet" href="/static/styles.css?v=136" />
+    <link rel="stylesheet" href="/static/styles.css?v=142" />
   </head>
   <body class="auth-locked">
     <div class="app-shell">
@@ -73,10 +73,6 @@
           <button type="button" class="tab" data-tab="settings" data-nav-icon="AR">
             <span>Asset Rules</span>
             <small>Crown-jewel scoring</small>
-          </button>
-          <button type="button" class="tab" data-tab="integrations" data-nav-icon="IN">
-            <span>Integrations</span>
-            <small>Connectors and API flow</small>
           </button>
           <button type="button" class="tab" data-tab="logic" data-nav-icon="LG">
             <span>Risk Logic</span>
@@ -252,7 +248,7 @@
                     <span class="compliance-toggle-switch" aria-hidden="true"></span>
                     <span>Enable compliance mapping</span>
                   </label>
-                  <span class="compliance-hint">Enable to choose compliance frameworks. GDPR is currently available.</span>
+                  <span class="compliance-hint">Enable to choose compliance frameworks. GDPR, PCI DSS, and NIST are currently available.</span>
                 </div>
                 <div class="compliance-framework-grid" data-compliance-frameworks="file-server"></div>
               </div>
@@ -375,6 +371,10 @@
                     <option value="ALL">All finding types</option>
                   </select>
                 </label>
+                <div class="inventory-framework-filter" aria-label="Framework filters">
+                  <span>Framework</span>
+                  <div id="inventory-framework-filter" class="inventory-framework-options"></div>
+                </div>
                 <button type="button" id="clear-inventory-filters" class="secondary-btn mini-btn">Clear filters</button>
               </div>
               <div id="inventory-context-metrics" class="inventory-context-metrics">
@@ -559,7 +559,6 @@
               <p>Define tenant-specific crown-jewel paths, folders, extensions, or filenames. Saved rules are applied to every new scan.</p>
             </div>
             <div class="asset-actions">
-              <button type="button" class="secondary-btn" data-tab-jump="integrations">Integrations</button>
               <button type="button" class="secondary-btn" data-tab-jump="logic">Risk logic</button>
               <button type="button" id="add-asset-btn" class="secondary-btn">Add asset</button>
               <button type="button" id="save-assets-btn">Save rules</button>
@@ -884,7 +883,7 @@
                   <span class="compliance-toggle-switch" aria-hidden="true"></span>
                   <span>Enable compliance mapping</span>
                 </label>
-                <span class="compliance-hint">Enable to choose compliance frameworks. GDPR is currently available.</span>
+                <span class="compliance-hint">Enable to choose compliance frameworks. GDPR, PCI DSS, and NIST are currently available.</span>
               </div>
               <div class="compliance-framework-grid" data-compliance-frameworks="endpoint"></div>
             </div>
@@ -1134,28 +1133,6 @@
           </section>
         </section>
 
-        <section id="tab-integrations" class="tab-panel">
-          <div class="section-header">
-            <div>
-              <p class="eyebrow">Platform coverage</p>
-              <h3>Connectors and response workflows</h3>
-              <p>What is active today, what has a backend adapter, and what is ready for production integration.</p>
-            </div>
-          </div>
-          <div class="integration-layout">
-            <section class="visual-panel">
-              <div class="panel-title">
-                <h4>Reference architecture</h4>
-                <span>Connector-ready</span>
-              </div>
-              <div id="integration-diagram" class="integration-diagram"></div>
-            </section>
-            <section>
-              <div id="integration-grid" class="integration-grid"></div>
-            </section>
-          </div>
-        </section>
-
         <section id="tab-logic" class="tab-panel workspace risk-logic">
           <div class="section-header">
             <div>
@@ -1187,6 +1164,6 @@
     </div>
     <div id="toast-host" class="toast-host" aria-live="polite"></div>
 
-    <script src="/static/app.js?v=134"></script>
+    <script src="/static/app.js?v=136"></script>
   </body>
 </html>

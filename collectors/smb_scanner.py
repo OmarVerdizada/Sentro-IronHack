@@ -18,6 +18,10 @@ from typing import Callable
 from collectors.binary_extractor import BINARY_TEXT_EXTENSIONS, extract_binary_text
 from collectors.file_scanner import (
     CONTENT_EXTENSIONS,
+    DEFAULT_TEXT_SCAN_MAX_BYTES,
+    MAX_ARCHIVE_ENTRIES,
+    MAX_ARCHIVE_ENTRY_BYTES,
+    MAX_ARCHIVE_TOTAL_BYTES,
     TEXT_EXTENSIONS,
     archive_protection_metadata,
     content_status_for_extension,
@@ -62,7 +66,7 @@ class SMBConfig:
     include_system: bool = False
     hidden_filter_enabled: bool = False
     system_filter_enabled: bool = False
-    max_read_bytes: int = 1024 * 256
+    max_read_bytes: int = DEFAULT_TEXT_SCAN_MAX_BYTES
     allowed_extensions: list[str] | None = None
     extension_filter_enabled: bool = False
     include_admin_shares: bool = False
@@ -342,6 +346,10 @@ class SMBScanner:
                     "attributes": attributes,
                     "sha256": sha256,
                     "file_hash": sha256,
+                    "scan_completeness": "PARTIAL" if content and int(getattr(entry, "file_size", 0) or 0) > self.config.max_read_bytes else "FULL" if content or int(getattr(entry, "file_size", 0) or 0) == 0 else "NONE",
+                    "bytes_scanned": min(int(getattr(entry, "file_size", 0) or 0), self.config.max_read_bytes) if content else 0,
+                    "total_bytes": int(getattr(entry, "file_size", 0) or 0),
+                    "truncated": bool(content and int(getattr(entry, "file_size", 0) or 0) > self.config.max_read_bytes),
                 }
             )
 
@@ -357,12 +365,15 @@ class SMBScanner:
             from io import BytesIO
 
             buffer = BytesIO()
-            self.connection.retrieveFileFromOffset(share_name, path, buffer, offset=0, max_length=50 * 1024 * 1024)
+            self.connection.retrieveFileFromOffset(share_name, path, buffer, offset=0, max_length=MAX_ARCHIVE_TOTAL_BYTES)
             buffer.seek(0)
             records: list[dict] = []
             with zipfile.ZipFile(buffer) as archive:
-                for entry in archive.infolist():
+                entries = archive.infolist()[:MAX_ARCHIVE_ENTRIES]
+                for entry in entries:
                     if entry.is_dir():
+                        continue
+                    if not self._safe_zip_entry(entry):
                         continue
                     extension = detect_extension(entry.filename)
                     if not matches_scan_filters(
@@ -398,7 +409,7 @@ class SMBScanner:
                     if not protected and self.config.read_content and extension in TEXT_EXTENSIONS:
                         try:
                             with archive.open(entry) as handle:
-                                content = handle.read(self.config.max_read_bytes).decode("utf-8", errors="replace")
+                                content = handle.read(min(self.config.max_read_bytes, MAX_ARCHIVE_ENTRY_BYTES)).decode("utf-8", errors="replace")
                                 content_status = content_status_for_extension(extension, content, self.config.read_content)
                         except (OSError, RuntimeError, zipfile.BadZipFile):
                             protected = True
@@ -429,6 +440,10 @@ class SMBScanner:
                             "protection_type": protection_type,
                             "scan_error": scan_error,
                             "owner": owner,
+                            "scan_completeness": "FULL" if content or int(entry.file_size or 0) == 0 else "NONE",
+                            "bytes_scanned": min(int(entry.file_size or 0), MAX_ARCHIVE_ENTRY_BYTES) if content else 0,
+                            "total_bytes": int(entry.file_size or 0),
+                            "truncated": int(entry.file_size or 0) > MAX_ARCHIVE_ENTRY_BYTES,
                         }
                     )
             return records
@@ -443,7 +458,7 @@ class SMBScanner:
             from io import BytesIO
 
             buffer = BytesIO()
-            self.connection.retrieveFileFromOffset(share_name, path, buffer, offset=0, max_length=50 * 1024 * 1024)
+            self.connection.retrieveFileFromOffset(share_name, path, buffer, offset=0, max_length=MAX_ARCHIVE_TOTAL_BYTES)
             buffer.seek(0)
             with zipfile.ZipFile(buffer) as archive:
                 encrypted = any(bool(entry.flag_bits & 0x1) for entry in archive.infolist()[:2000])
@@ -464,6 +479,20 @@ class SMBScanner:
                 "scan_error": "ZIP archive could not be opened or parsed",
             }
         return {}
+
+    def _safe_zip_entry(self, entry: zipfile.ZipInfo) -> bool:
+        name = str(entry.filename or "")
+        try:
+            parts = PurePosixPath(name).parts
+        except Exception:
+            return False
+        if name.startswith("/") or ".." in parts:
+            return False
+        file_size = int(entry.file_size or 0)
+        compressed = max(1, int(entry.compress_size or 1))
+        if file_size > MAX_ARCHIVE_ENTRY_BYTES or compressed > MAX_ARCHIVE_ENTRY_BYTES:
+            return False
+        return file_size / compressed <= 100
 
     def _skip_path(self, path: str) -> bool:
         normalized = path.replace("/", "\\").lower()

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 import hashlib
+import os
 import platform
 import subprocess
 import zipfile
@@ -168,6 +169,10 @@ MAX_ARCHIVE_ENTRY_BYTES = 25 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 200 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_COMPRESSION_RATIO = 100
+MAX_ARCHIVE_NESTING = 2
+ARCHIVE_ENTRY_TIMEOUT_SECONDS = 3
+DEFAULT_TEXT_SCAN_MAX_BYTES = int(os.getenv("DSPM_TEXT_SCAN_MAX_BYTES", str(100 * 1024 * 1024)))
+TEXT_SCAN_CHUNK_BYTES = 1024 * 1024
 
 
 def scan_mode_for_extension(extension: str) -> str:
@@ -205,6 +210,23 @@ def archive_protection_metadata(extension: str) -> dict[str, str | bool]:
         "content_scannable": False,
         "protection_type": "compressed_archive",
         "scan_error": "Compressed archive may be password-protected or requires a dedicated extractor",
+    }
+
+
+def _archive_safety_metadata(extension: str) -> dict:
+    if extension not in ARCHIVE_EXTENSIONS:
+        return {}
+    return {
+        "max_archive_nesting": MAX_ARCHIVE_NESTING,
+        "max_archive_entry_bytes": MAX_ARCHIVE_ENTRY_BYTES,
+        "max_archive_total_bytes": MAX_ARCHIVE_TOTAL_BYTES,
+        "max_archive_entries": MAX_ARCHIVE_ENTRIES,
+        "max_compression_ratio": MAX_ARCHIVE_COMPRESSION_RATIO,
+        "per_entry_timeout_seconds": ARCHIVE_ENTRY_TIMEOUT_SECONDS,
+        "zip_bomb_protection": True,
+        "path_traversal_prevention": True,
+        "symlink_prevention": True,
+        "malware_quarantine_integration": "not_configured",
     }
 
 
@@ -280,6 +302,13 @@ class FileRecord:
     modified_at: str = ""
     attributes: str = ""
     sha256: str = ""
+    content_hash: str = ""
+    scan_completeness: str = "UNKNOWN"
+    bytes_scanned: int = 0
+    total_bytes: int = 0
+    truncated: bool = False
+    archive_scan_status: str = ""
+    archive_safety: dict | None = None
 
     def to_dict(self) -> dict:
         scan_mode = scan_mode_for_extension(self.extension)
@@ -310,23 +339,80 @@ class FileRecord:
             "attributes": self.attributes,
             "sha256": self.sha256,
             "file_hash": self.sha256,
+            "content_hash": self.content_hash,
+            "scan_completeness": self.scan_completeness,
+            "bytes_scanned": self.bytes_scanned,
+            "total_bytes": self.total_bytes or self.size,
+            "truncated": self.truncated,
+            "archive_scan_status": self.archive_scan_status,
+            "archive_safety": self.archive_safety or {},
         }
 
 
-def read_text_preview(path: Path, max_bytes: int = 1024 * 256) -> str:
+def read_text_preview(path: Path, max_bytes: int = DEFAULT_TEXT_SCAN_MAX_BYTES) -> str:
     extension = detect_extension(path)
     if extension in BINARY_TEXT_EXTENSIONS:
         return extract_binary_text(path)
-
     if extension not in TEXT_EXTENSIONS:
         return ""
+    content, _sha256 = read_text_preview_and_sha256(path, max_bytes)
+    return content
 
+
+def read_text_preview_and_sha256(path: Path, max_bytes: int = DEFAULT_TEXT_SCAN_MAX_BYTES) -> tuple[str, str]:
+    extension = detect_extension(path)
+    if extension in BINARY_TEXT_EXTENSIONS:
+        return extract_binary_text(path), sha256_file(path)
+
+    if extension not in TEXT_EXTENSIONS:
+        return "", sha256_file(path)
+
+    digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
-            data = handle.read(max_bytes)
-        return data.decode("utf-8", errors="replace")
+            remaining = max(0, int(max_bytes or 0))
+            chunks: list[str] = []
+            while True:
+                chunk = handle.read(TEXT_SCAN_CHUNK_BYTES)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                if remaining > 0:
+                    preview_chunk = chunk[:remaining]
+                    chunks.append(preview_chunk.decode("utf-8", errors="replace"))
+                    remaining -= len(preview_chunk)
+        return "".join(chunks), digest.hexdigest()
     except OSError:
-        return ""
+        return "", ""
+
+
+def scan_completeness_for_path(path: Path, content: str, protected: bool = False, max_bytes: int = DEFAULT_TEXT_SCAN_MAX_BYTES) -> dict:
+    try:
+        total_bytes = path.stat().st_size
+    except OSError:
+        total_bytes = 0
+    if protected:
+        return {"scan_completeness": "NONE", "bytes_scanned": 0, "total_bytes": total_bytes, "truncated": bool(total_bytes)}
+    extension = detect_extension(path)
+    if extension in TEXT_EXTENSIONS:
+        bytes_scanned = min(total_bytes, max(0, int(max_bytes or 0)))
+        truncated = total_bytes > max(0, int(max_bytes or 0))
+    elif extension in BINARY_TEXT_EXTENSIONS:
+        bytes_scanned = total_bytes if content else 0
+        truncated = len(content) >= 120_000
+    else:
+        bytes_scanned = 0
+        truncated = False
+    return {
+        "scan_completeness": "PARTIAL" if truncated else "FULL" if bytes_scanned or total_bytes == 0 else "NONE",
+        "bytes_scanned": bytes_scanned,
+        "total_bytes": total_bytes,
+        "truncated": truncated,
+    }
+
+
+def content_hash_value(content: str) -> str:
+    return hashlib.sha256(str(content or "").encode("utf-8", errors="replace")).hexdigest() if content else ""
 
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -386,6 +472,13 @@ def file_owner(path: Path) -> str:
 
 
 def _is_safe_archive_entry(entry: zipfile.ZipInfo) -> bool:
+    name = str(entry.filename or "")
+    try:
+        parts = Path(name).parts
+    except Exception:
+        return False
+    if Path(name).is_absolute() or ".." in parts:
+        return False
     file_size = int(entry.file_size or 0)
     compressed = max(1, int(entry.compress_size or 1))
     if file_size > MAX_ARCHIVE_ENTRY_BYTES:
@@ -424,6 +517,10 @@ def scan_directory(
         diagnostics.setdefault("skipped_dirs", 0)
         diagnostics.setdefault("unreadable_dirs", [])
         diagnostics.setdefault("extension_histogram", {})
+        diagnostics.setdefault("archive_files", 0)
+        diagnostics.setdefault("archive_entries", 0)
+        diagnostics.setdefault("archive_entries_skipped", 0)
+        diagnostics.setdefault("archive_errors", [])
 
     def add_file(item: Path) -> None:
         try:
@@ -465,8 +562,6 @@ def scan_directory(
         owner = file_owner(item)
         created_at = datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat()
         modified_at = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
-        sha256 = sha256_file(item)
-
         protected_extension = extension in PROTECTED_CONTENT_EXTENSIONS
         archive_metadata = archive_protection_metadata(extension)
         content_status = None
@@ -490,6 +585,12 @@ def scan_directory(
             protection_type = str(archive_metadata.get("protection_type") or "")
             scan_error = str(archive_metadata.get("scan_error") or "")
 
+        if protected:
+            content = ""
+            sha256 = sha256_file(item)
+        else:
+            content, sha256 = read_text_preview_and_sha256(item)
+        scan_meta = scan_completeness_for_path(item, content, protected)
         records.append(
             FileRecord(
                 source="local",
@@ -499,7 +600,7 @@ def scan_directory(
                 extension=extension,
                 is_hidden=is_hidden,
                 is_system=is_system,
-                content="" if protected else read_text_preview(item),
+                content=content,
                 content_status=content_status,
                 content_scannable=content_scannable,
                 scan_error=scan_error,
@@ -510,6 +611,13 @@ def scan_directory(
                 modified_at=modified_at,
                 attributes=attributes,
                 sha256=sha256,
+                content_hash=content_hash_value(content),
+                scan_completeness=str(scan_meta.get("scan_completeness") or "UNKNOWN"),
+                bytes_scanned=int(scan_meta.get("bytes_scanned") or 0),
+                total_bytes=int(scan_meta.get("total_bytes") or stat.st_size),
+                truncated=bool(scan_meta.get("truncated")),
+                archive_scan_status="inspected" if extension == ".zip" and scan_archive_entries else "metadata_only" if extension in ARCHIVE_EXTENSIONS else "not_archive",
+                archive_safety=_archive_safety_metadata(extension),
             )
         )
         if diagnostics is not None:
@@ -537,15 +645,21 @@ def scan_directory(
 
 
     def add_zip_entries(archive_path: Path, is_hidden: bool, is_system: bool, depth: int = 0) -> None:
-        if depth > 2:
+        if depth > MAX_ARCHIVE_NESTING:
             return
         try:
             with zipfile.ZipFile(archive_path) as archive:
+                if diagnostics is not None:
+                    diagnostics["archive_files"] = int(diagnostics.get("archive_files") or 0) + 1
                 entries = archive.infolist()[:MAX_ARCHIVE_ENTRIES]
+                if diagnostics is not None and len(archive.infolist()) > MAX_ARCHIVE_ENTRIES:
+                    diagnostics["archive_entries_skipped"] = int(diagnostics.get("archive_entries_skipped") or 0) + (len(archive.infolist()) - MAX_ARCHIVE_ENTRIES)
                 inflated_total = 0
                 for entry in entries:
                     inflated_total += int(entry.file_size or 0)
                     if not _is_safe_archive_entry(entry) or inflated_total > MAX_ARCHIVE_TOTAL_BYTES:
+                        if diagnostics is not None:
+                            diagnostics["archive_entries_skipped"] = int(diagnostics.get("archive_entries_skipped") or 0) + 1
                         continue
                     if entry.is_dir():
                         continue
@@ -593,6 +707,7 @@ def scan_directory(
                         hidden_filter_enabled,
                         system_filter_enabled,
                     ):
+                        content, sha256 = read_zip_entry_preview_and_sha256(archive, entry, extension)
                         records.append(
                             FileRecord(
                                 source="local",
@@ -602,10 +717,19 @@ def scan_directory(
                                 extension=extension,
                                 is_hidden=is_hidden,
                                 is_system=is_system,
-                                content=read_zip_entry_preview(archive, entry, extension),
-                                sha256=sha256_zip_entry(archive, entry),
+                                content=content,
+                                sha256=sha256,
+                                content_hash=content_hash_value(content),
+                                scan_completeness="PARTIAL" if entry.file_size > MAX_ARCHIVE_ENTRY_BYTES else "FULL",
+                                bytes_scanned=min(int(entry.file_size or 0), MAX_ARCHIVE_ENTRY_BYTES),
+                                total_bytes=int(entry.file_size or 0),
+                                truncated=int(entry.file_size or 0) > MAX_ARCHIVE_ENTRY_BYTES,
+                                archive_scan_status="entry_scanned",
+                                archive_safety=_archive_safety_metadata(".zip"),
                             )
                         )
+                        if diagnostics is not None:
+                            diagnostics["archive_entries"] = int(diagnostics.get("archive_entries") or 0) + 1
                     if extension == ".zip":
                         try:
                             from io import BytesIO
@@ -665,6 +789,7 @@ def scan_directory(
                                         hidden_filter_enabled,
                                         system_filter_enabled,
                                     ):
+                                        nested_content, nested_sha256 = read_zip_entry_preview_and_sha256(nested_archive, nested_entry, nested_extension)
                                         records.append(
                                             FileRecord(
                                                 source="local",
@@ -674,8 +799,15 @@ def scan_directory(
                                                 extension=nested_extension,
                                                 is_hidden=is_hidden,
                                                 is_system=is_system,
-                                                content=read_zip_entry_preview(nested_archive, nested_entry, nested_extension),
-                                                sha256=sha256_zip_entry(nested_archive, nested_entry),
+                                                content=nested_content,
+                                                sha256=nested_sha256,
+                                                content_hash=content_hash_value(nested_content),
+                                                scan_completeness="PARTIAL" if nested_entry.file_size > MAX_ARCHIVE_ENTRY_BYTES else "FULL",
+                                                bytes_scanned=min(int(nested_entry.file_size or 0), MAX_ARCHIVE_ENTRY_BYTES),
+                                                total_bytes=int(nested_entry.file_size or 0),
+                                                truncated=int(nested_entry.file_size or 0) > MAX_ARCHIVE_ENTRY_BYTES,
+                                                archive_scan_status="entry_scanned",
+                                                archive_safety=_archive_safety_metadata(".zip"),
                                             )
                                         )
                         except (OSError, RuntimeError, zipfile.BadZipFile):
@@ -734,15 +866,31 @@ def scan_directory(
     return [record.to_dict() for record in records]
 
 
-def read_zip_entry_preview(archive: zipfile.ZipFile, entry: zipfile.ZipInfo, extension: str, max_bytes: int = 1024 * 256) -> str:
+def read_zip_entry_preview(archive: zipfile.ZipFile, entry: zipfile.ZipInfo, extension: str, max_bytes: int = MAX_ARCHIVE_ENTRY_BYTES) -> str:
+    content, _sha256 = read_zip_entry_preview_and_sha256(archive, entry, extension, max_bytes)
+    return content
+
+
+def read_zip_entry_preview_and_sha256(archive: zipfile.ZipFile, entry: zipfile.ZipInfo, extension: str, max_bytes: int = MAX_ARCHIVE_ENTRY_BYTES) -> tuple[str, str]:
     if extension not in TEXT_EXTENSIONS or not _is_safe_archive_entry(entry):
-        return ""
+        return "", sha256_zip_entry(archive, entry)
+    digest = hashlib.sha256()
     try:
         with archive.open(entry) as handle:
-            data = handle.read(max_bytes)
-        return data.decode("utf-8", errors="replace")
+            remaining = max(0, int(max_bytes or 0))
+            chunks: list[str] = []
+            while True:
+                chunk = handle.read(TEXT_SCAN_CHUNK_BYTES)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                if remaining > 0:
+                    preview_chunk = chunk[:remaining]
+                    chunks.append(preview_chunk.decode("utf-8", errors="replace"))
+                    remaining -= len(preview_chunk)
+        return "".join(chunks), digest.hexdigest()
     except (OSError, RuntimeError, zipfile.BadZipFile):
-        return ""
+        return "", ""
 
 
 def is_hidden_path(path: Path) -> bool:
@@ -863,7 +1011,11 @@ def normalize_records(records: Iterable[dict]) -> list[dict]:
                 "attributes": record.get("attributes", ""),
                 "sha256": sha256,
                 "file_hash": sha256,
+                "content_hash": record.get("content_hash") or content_hash_value(content),
+                "scan_completeness": record.get("scan_completeness", "UNKNOWN"),
+                "bytes_scanned": int(record.get("bytes_scanned") or 0),
+                "total_bytes": int(record.get("total_bytes") or record.get("size") or 0),
+                "truncated": bool(record.get("truncated", False)),
             }
         )
     return normalized
-

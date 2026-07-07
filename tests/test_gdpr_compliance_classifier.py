@@ -240,6 +240,81 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         self.assertIn("gdpr_passport_number", finding_types)
         self.assertIn("gdpr_signature", finding_types)
 
+    def test_counts_distinct_email_occurrences_before_redaction_dedupe(self):
+        content = "\n".join(f"user{i:02d}@example.com" for i in range(20))
+        findings = classify_gdpr_content(content, {"name": "emails.txt", "extension": ".txt"})
+        email = next(item for item in findings if item["type"] == "gdpr_email_address")
+
+        self.assertEqual(email["count"], 20)
+        self.assertEqual(email["occurrence_count"], 20)
+        self.assertEqual(email["unique_value_count"], 20)
+        self.assertLessEqual(len(email["samples"]), 10)
+        self.assertEqual(email["gdpr_article_mappings"][0]["article"], "Article 4(1)")
+        self.assertFalse(email["compliance_violation"])
+        self.assertEqual(email["occurrences"][0]["line"], 1)
+
+    def test_fin_all_letter_variant_is_reviewed_with_context(self):
+        findings = classify_gdpr_content("FIN: ABCDEFG", {"name": "kyc.txt", "extension": ".txt"})
+        fin = next(item for item in findings if item["type"] == "gdpr_fin_pin")
+
+        self.assertIn("gdpr_fin_pin", {finding["type"] for finding in findings})
+        self.assertEqual(fin["country_identifier"]["country"], "AZ")
+        self.assertEqual(fin["country_identifier"]["identifier"], "FIN")
+        self.assertTrue(fin["country_identifier"]["valid"])
+
+    def test_azerbaijani_diacritics_and_transliteration_identifiers(self):
+        findings = classify_gdpr_content(
+            "Tam ad: Ömər Vərdizadə\nFIN kodu: ABCDEFG",
+            {"name": "az-kyc.txt", "extension": ".txt"},
+        )
+        finding_types = {finding["type"] for finding in findings}
+        full_name = next(item for item in findings if item["type"] == "gdpr_full_name")
+
+        self.assertIn("gdpr_full_name", finding_types)
+        self.assertIn("gdpr_fin_pin", finding_types)
+        self.assertEqual(full_name["samples"], ["Ömə***də"])
+
+    def test_unicode_homoglyph_email_does_not_create_false_positive(self):
+        findings = classify_gdpr_content(
+            "Email address: om\u0430r@example.com",
+            {"name": "homoglyph.txt", "extension": ".txt"},
+        )
+
+        self.assertNotIn("gdpr_email_address", {finding["type"] for finding in findings})
+
+    def test_structured_location_metadata_flows_to_occurrences(self):
+        findings = classify_gdpr_content(
+            '{"customer":{"email":"omar@example.com"}}',
+            {
+                "name": "customers.json",
+                "extension": ".json",
+                "json_path": "$.customer.email",
+                "row": 18,
+                "column": "email",
+            },
+        )
+        email = next(item for item in findings if item["type"] == "gdpr_email_address")
+        occurrence = email["occurrences"][0]
+
+        self.assertEqual(occurrence["JSONPath"], "$.customer.email")
+        self.assertEqual(occurrence["row"], 18)
+        self.assertEqual(occurrence["column"], "email")
+
+    def test_pseudonymized_identifier_is_marked_and_anonymized_aggregate_is_not_personal_data(self):
+        pseudonymized = classify_gdpr_content(
+            "pseudonymous id: GA1.2.123456789.1699999999 tracking cookie consent id",
+            {"name": "analytics.log", "extension": ".log"},
+        )
+        cookie = next(item for item in pseudonymized if item["type"] == "gdpr_cookie_device_identifier")
+        anonymized = classify_gdpr_content(
+            "anonymized aggregate count only, no identifiers retained",
+            {"name": "aggregate.txt", "extension": ".txt"},
+        )
+
+        self.assertTrue(cookie["pseudonymized"])
+        self.assertFalse(cookie["anonymized"])
+        self.assertEqual(anonymized, [])
+
     def test_classifies_second_batch_personal_identifiers(self):
         content = "\n".join(
             [
@@ -310,6 +385,12 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         self.assertIn("gdpr_mental_health_substance_use", finding_types)
         self.assertIn("gdpr_disability_status", finding_types)
         self.assertIn("gdpr_biometric_special_category", finding_types)
+        health = next(item for item in findings if item["type"] == "gdpr_health_medical_record")
+
+        self.assertEqual(health["category"], "health_data")
+        self.assertTrue(health["special_category"])
+        self.assertEqual(health["special_category_type"], "health_data")
+        self.assertIn("Article 9", {item["article"] for item in health["gdpr_article_mappings"]})
 
     def test_classifies_genetic_race_and_religious_data(self):
         content = "\n".join(
@@ -345,6 +426,11 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         self.assertIn("gdpr_trade_union_membership", finding_types)
         self.assertIn("gdpr_immigration_citizenship_status", finding_types)
         self.assertIn("gdpr_criminal_record_background_check", finding_types)
+        criminal = next(item for item in findings if item["type"] == "gdpr_criminal_record_background_check")
+
+        self.assertFalse(criminal["special_category"])
+        self.assertTrue(criminal["article_10_data"])
+        self.assertIn("Article 10", {item["article"] for item in criminal["gdpr_article_mappings"]})
 
     def test_classifies_financial_data(self):
         content = "\n".join(
@@ -461,10 +547,10 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         findings = classify_gdpr_content(content, {"name": "corporate_ip_pack.txt", "extension": ".txt"})
         finding_types = {finding["type"] for finding in findings}
 
-        self.assertIn("gdpr_source_code_algorithm", finding_types)
-        self.assertIn("gdpr_trade_secret_design", finding_types)
-        self.assertIn("gdpr_patent_pending_unfiled", finding_types)
-        self.assertIn("gdpr_ma_due_diligence", finding_types)
+        self.assertNotIn("gdpr_source_code_algorithm", finding_types)
+        self.assertNotIn("gdpr_trade_secret_design", finding_types)
+        self.assertNotIn("gdpr_patent_pending_unfiled", finding_types)
+        self.assertNotIn("gdpr_ma_due_diligence", finding_types)
 
     def test_classifies_governance_legal_and_vendor_data(self):
         content = "\n".join(
@@ -479,11 +565,11 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         findings = classify_gdpr_content(content, {"name": "governance_legal_pack.txt", "extension": ".txt"})
         finding_types = {finding["type"] for finding in findings}
 
-        self.assertIn("gdpr_board_materials_minutes", finding_types)
-        self.assertIn("gdpr_strategy_roadmap_plan", finding_types)
-        self.assertIn("gdpr_contract_nda_legal", finding_types)
-        self.assertIn("gdpr_litigation_privileged_legal", finding_types)
-        self.assertIn("gdpr_vendor_supplier_terms", finding_types)
+        self.assertNotIn("gdpr_board_materials_minutes", finding_types)
+        self.assertNotIn("gdpr_strategy_roadmap_plan", finding_types)
+        self.assertNotIn("gdpr_contract_nda_legal", finding_types)
+        self.assertNotIn("gdpr_litigation_privileged_legal", finding_types)
+        self.assertNotIn("gdpr_vendor_supplier_terms", finding_types)
 
     def test_classifies_operational_security_data(self):
         content = "\n".join(
@@ -496,9 +582,9 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         findings = classify_gdpr_content(content, {"name": "security_operations_pack.txt", "extension": ".txt"})
         finding_types = {finding["type"] for finding in findings}
 
-        self.assertIn("gdpr_network_architecture_diagram", finding_types)
-        self.assertIn("gdpr_vulnerability_pentest_report", finding_types)
-        self.assertIn("gdpr_security_config_firewall_rule", finding_types)
+        self.assertNotIn("gdpr_network_architecture_diagram", finding_types)
+        self.assertNotIn("gdpr_vulnerability_pentest_report", finding_types)
+        self.assertNotIn("gdpr_security_config_firewall_rule", finding_types)
 
     def test_classifies_incident_resilience_and_physical_security_data(self):
         content = "\n".join(
@@ -535,6 +621,53 @@ class GDPRComplianceClassifierTests(unittest.TestCase):
         enabled_types = {finding["type"] for finding in enabled["findings"]}
         self.assertIn("gdpr_full_name", enabled_types)
         self.assertIn("gdpr_fin_pin", enabled_types)
+
+    def test_discovery_output_includes_canonical_gdpr_occurrences(self):
+        record = {
+            "source": "local",
+            "path": r"C:\Exports\customers.txt",
+            "name": "customers.txt",
+            "size": 80,
+            "extension": ".txt",
+            "content": "Customer email: omar@example.com",
+            "acl": {},
+        }
+
+        analyzed = DSPMDiscoveryEngine(ScanConfig(compliance_enabled=True, compliance_frameworks=["gdpr"]))._analyze_record(record)
+        email = next(item for item in analyzed["findings"] if item["type"] == "gdpr_email_address")
+
+        self.assertTrue(email["finding_id"].startswith("finding_"))
+        self.assertEqual(email["entity_type"], "EMAIL_ADDRESS")
+        self.assertIn("GDPR", email["framework_mappings"])
+        self.assertEqual(email["occurrence_count"], 1)
+        self.assertEqual(email["unique_value_count"], 1)
+        occurrence = email["occurrences"][0]
+        self.assertTrue(occurrence["occurrence_id"].startswith("occurrence_"))
+        self.assertEqual(occurrence["finding_id"], email["finding_id"])
+        self.assertEqual(occurrence["offset_start"], 16)
+        self.assertEqual(occurrence["redacted_sample"], "oma***om")
+
+    def test_discovery_engine_marks_incremental_cache_hits(self):
+        record = {
+            "source": "local",
+            "path": "customer.txt",
+            "name": "customer.txt",
+            "size": 80,
+            "extension": ".txt",
+            "content": "Email address: user@example.com",
+            "acl": {},
+            "sha256": "same-file-hash",
+            "content_hash": "same-content-hash",
+        }
+        engine = DSPMDiscoveryEngine(ScanConfig(compliance_enabled=True, compliance_frameworks=["gdpr"], persistent_cache_enabled=False))
+
+        first = engine._analyze_record(dict(record))
+        second = engine._analyze_record(dict(record))
+
+        self.assertEqual(first["incremental_scan_reason"], "cache_miss_new_or_changed_file")
+        self.assertEqual(second["incremental_scan_reason"], "cache_hit_unchanged_file")
+        email = next(item for item in second["findings"] if item["type"] == "gdpr_email_address")
+        self.assertEqual(email["detector_version"], "gdpr-detector-v2")
 
 
 if __name__ == "__main__":

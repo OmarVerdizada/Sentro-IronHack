@@ -49,6 +49,57 @@ class CustomGdprRiskEngineTests(unittest.TestCase):
         self.assertIn("Runtime secret", " ".join(risk["reasons"]))
         self.assertIn("Rotate exposed secret", risk["remediation"]["actions"])
 
+    def test_risk_engine_returns_separate_compliance_and_operational_scores(self):
+        risk = calculate_risk(
+            {
+                "name": "patient-export.xlsx",
+                "path": r"C:\Desktop\patient-export.xlsx",
+                "extension": ".xlsx",
+                "size": 4096,
+            },
+            [
+                {
+                    "type": "gdpr_health_record",
+                    "framework": "gdpr",
+                    "category": "health_data",
+                    "risk": "HIGH",
+                    "count": 20,
+                    "special_category": True,
+                    "detection_confidence": 72,
+                    "gdpr_article_mappings": [{"article": "9", "mapping_type": "classification"}],
+                }
+            ],
+            {"score": 35, "issues": ["Everyone access"]},
+        ).to_dict()
+
+        self.assertEqual(risk["score"], risk["operational_priority_score"])
+        self.assertEqual(risk["level"], risk["operational_priority"])
+        self.assertGreaterEqual(risk["data_sensitivity_score"], 70)
+        self.assertGreaterEqual(risk["compliance_impact_score"], 80)
+        self.assertGreaterEqual(risk["access_risk_score"], 35)
+        self.assertGreaterEqual(risk["exposure_score"], 10)
+        self.assertEqual(risk["compliance_severity"], "HIGH")
+        self.assertEqual(risk["detection_confidence"], "MEDIUM")
+        self.assertEqual(
+            risk["final_display"],
+            {
+                "compliance_severity": "High",
+                "operational_priority": risk["operational_priority"].title(),
+                "detection_confidence": "Medium",
+            },
+        )
+
+    def test_access_risk_no_longer_inflates_compliance_severity(self):
+        risk = calculate_risk(
+            {"name": "public-readme.txt", "path": r"C:\Share\public-readme.txt", "extension": ".txt"},
+            [{"type": "email", "framework": "gdpr", "category": "personal_data", "risk": "LOW", "confidence": "medium"}],
+            {"score": 90, "issues": ["Everyone has write access"]},
+        ).to_dict()
+
+        self.assertEqual(risk["access_risk_score"], 90)
+        self.assertEqual(risk["operational_priority"], "CRITICAL")
+        self.assertEqual(risk["compliance_severity"], "LOW")
+
 
 if __name__ == "__main__":
     unittest.main()

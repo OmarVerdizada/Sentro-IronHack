@@ -27,6 +27,7 @@ const filterInput = document.querySelector("#filter");
 const inventoryRiskFilters = document.querySelectorAll("[data-risk-filter]");
 const inventorySourceFilter = document.querySelector("#inventory-source-filter");
 const inventoryFindingFilter = document.querySelector("#inventory-finding-filter");
+const inventoryFrameworkFilter = document.querySelector("#inventory-framework-filter");
 const inventoryClearFiltersBtn = document.querySelector("#clear-inventory-filters");
 const inventoryContextMetrics = document.querySelector("#inventory-context-metrics");
 const resultsBody = document.querySelector("#results-body");
@@ -105,8 +106,6 @@ const tenantsBody = document.querySelector("#tenants-body");
 const tenantManagementStatus = document.querySelector("#tenant-management-status");
 const newTenantId = document.querySelector("#new-tenant-id");
 const newTenantName = document.querySelector("#new-tenant-name");
-const integrationGrid = document.querySelector("#integration-grid");
-const integrationDiagram = document.querySelector("#integration-diagram");
 const localWinrmActivateBtn = document.querySelector("#local-winrm-activate-btn");
 const localWinrmStatus = document.querySelector("#local-winrm-status");
 const endpointActivateBtn = document.querySelector("#endpoint-activate-btn");
@@ -356,6 +355,8 @@ let latestScanKind = "";
 
 const COMPLIANCE_FRAMEWORKS = [
   { id: "gdpr", name: "GDPR", desc: "Personal data, IDs, health, biometric, HR and customer records." },
+  { id: "pci_dss", name: "PCI DSS", desc: "CHD and SAD rules: PAN, cardholder name, expiry, service code, track data, CVV, PIN and PIN block." },
+  { id: "nist_sp800_60_enterprise", name: "NIST", desc: "Information types, CIA impact, PII, CUI-aware handling, and catalog health." },
 ];
 const COMPLIANCE_LOGIC = [
   {
@@ -365,7 +366,7 @@ const COMPLIANCE_LOGIC = [
     summary: "Maps files to GDPR when scan evidence contains personal data, identity records, health data, biometrics, online identifiers, employee records, customer data, financial records, or credential material tied to a person or regulated process.",
     scoring: [
       "Risk score contributes up to 35% of the compliance score so normal DSPM severity influences GDPR priority without forcing every file to 100.",
-      "Data type criticality adds the strongest weight: PHI, biometric/genetic data, government IDs, credentials, financial records, HR records, customer data, and online identifiers are scored differently.",
+      "Data type criticality adds the strongest weight: health data, special-category data, biometric/genetic data, government IDs, credentials, financial records, HR records, customer data, and online identifiers are scored differently.",
       "Finding evidence adds weight from finding severity and count, so one low-confidence name match scores lower than repeated health or identity findings.",
       "Exposure adds limited weight for broad access, writable access, and permission score.",
       "Location adds smaller context weight for exports, desktop/downloads, backups, shares, and high-density file types such as CSV, XLSX, ZIP, SQL, DB, JSON, and PST.",
@@ -374,7 +375,7 @@ const COMPLIANCE_LOGIC = [
     dataTypes: [
       "Personal data",
       "Government IDs",
-      "Health / PHI",
+      "Health Data / Special Category",
       "Biometric data",
       "Genetic and special-category data",
       "Financial records",
@@ -396,6 +397,82 @@ const COMPLIANCE_LOGIC = [
       "Appears in reports under Compliance mapping and Framework mapping."
     ]
   },
+  {
+    id: "pci_dss",
+    name: "PCI DSS",
+    scope: "PCI DSS account data split into Cardholder Data (CHD) and Sensitive Authentication Data (SAD)",
+    summary: "Maps files to PCI DSS using the supplied rule set: PAN anchors CHD, name/expiry/service code become CHD when linked to PAN, and track data, CVV, PIN, and PIN block are SAD.",
+    scoring: [
+      "PCI-CHD-PAN receives the strongest CHD priority because readable full PAN anchors PCI DSS scope for the storage location and connected systems.",
+      "Protection state changes severity: masked and truncated PAN score lower, while tokenized, hashed, and encrypted PAN still require validation of reversibility, key separation, and scope.",
+      "Payment-domain context, field names, path names, Luhn validation, and negative-context suppression are combined so generic numbers do not become PCI findings by keyword alone.",
+      "Exposure, risky locations, backups, exports, logs, and broad access raise priority when cardholder data is present.",
+      "PCI-SAD-TRACK, PCI-SAD-CVV, and PCI-SAD-PIN always map to SAD and raise retention/exception workflow evidence.",
+      "Report evidence uses masked previews and secure fingerprints only; full PAN, CVV, PIN, and track payloads are not returned to the UI."
+    ],
+    dataTypes: [
+      "PCI-CHD-PAN: Primary Account Number",
+      "PCI-CHD-NAME: Cardholder name with PAN",
+      "PCI-CHD-EXP: Expiration date with PAN",
+      "PCI-CHD-SVC: Service code with PAN",
+      "PCI-SAD-TRACK: Full track data / chip equivalent",
+      "PCI-SAD-CVV: CAV2, CVC2, CVN2, CVV2, CID",
+      "PCI-SAD-PIN: PIN and PIN block",
+      "Masked PAN",
+      "Truncated PAN",
+      "Tokenized PAN",
+      "Hashed PAN",
+      "Encrypted PAN",
+      "PCI Cardholder Data (CHD)",
+      "PCI Sensitive Authentication Data (SAD)",
+      "PCI scope evidence"
+    ],
+    evidence: [
+      "PAN candidates validated through structure, Luhn, field/path context, and payment-domain keywords.",
+      "Cardholder name evidence from explicit name-on-card fields or correlation with PAN-bearing payment records.",
+      "Expiration date evidence from explicit card-expiry fields, MM/YY variants, month/year pairs, or correlation with PAN-bearing records.",
+      "Service code evidence from explicit service-code fields or correlation with PAN-bearing payment records.",
+      "Track data evidence from structural Track 1, Track 2, EMV Track 2 equivalent, encrypted-track fields, parser components, and secure fingerprints.",
+      "CVV-family evidence from explicit CVV/CVC/CID fields, payment-card context, PAN correlation, and value-length-only masked output.",
+      "PIN/PIN-block evidence from explicit card/ATM/payment PIN fields, ISO PIN block/HSM/key context, PAN correlation, and length-only masked output.",
+      "Protection-state terms such as masked, truncated, tokenized, hashed, encrypted, vault, and fingerprint.",
+      "Negative context such as invoice, order, tracking, serial, phone, IBAN, SKU, UUID, sample, and placeholder terms.",
+      "Permission context, storage location, archive/export/log context, and file risk score."
+    ],
+    output: [
+      "Adds a PCI DSS compliance chip to matching files.",
+      "Adds PAN protection state, confidence, PCI CHD/SAD category, requirement mapping, masked evidence, and remediation text.",
+      "Appears in reports under Compliance mapping, Framework mapping, and pci_scope_summary without exposing raw PCI secrets."
+    ]
+  },
+  {
+    id: "nist_sp800_60_enterprise",
+    name: "NIST",
+    scope: "Information-type discovery with FIPS 199 CIA impact categorization",
+    summary: "Maps files to NIST information types while preserving nested catalog metadata such as source kind, handling tier, CIA impact, scoring, governance, mappings, remediation, and evidence policy.",
+    scoring: [
+      "Rule-specific score_model thresholds classify matches as confirmed, high, medium, low, or rejected.",
+      "Positive signals include markings, schema fields, path/object context, Azerbaijani/local terms, regex patterns, and supporting context.",
+      "Negative public, training, template, synthetic, placeholder, and decontrol context reduces confidence.",
+      "CIA impact remains separate from DSPM product severity and operational risk modifiers."
+    ],
+    dataTypes: [
+      "CUI-aware information types",
+      "NIST PII",
+      "FIPS 199 impact-derived non-CUI records",
+      "Credentials, security artifacts, source code, finance, HR, legal, health, customer, and IP records"
+    ],
+    evidence: [
+      "Top-level catalog rules with primary aliases, schema fields, Azerbaijani terms, supporting context, negative context, and regex patterns.",
+      "Catalog version/hash/status, source kind, source version, handling tier, CIA impact, and risk factor breakdown.",
+      "Masked previews and non-reversible fingerprints only."
+    ],
+    output: [
+      "Adds NIST framework chips to matching files.",
+      "Adds catalog health, category coverage, rule coverage, CIA distribution, review queue, and remediation priorities.",
+      "Keeps nist_csf separate from this information-type classifier."
+    ]
+  },
 ];
 let latestHistoryItems = [];
 let latestAuditEvents = [];
@@ -407,6 +484,7 @@ let latestHashComparison = null;
 let tenantPortfolio = [];
 let latestRiskRules = [];
 let latestComplianceKeywordLibrary = null;
+let latestComplianceKeywordLibraries = {};
 let lastRenderedFileKeys = new Set();
 let hasRenderedScanRows = false;
 let renderedRowsLimit = 200;
@@ -414,10 +492,15 @@ let activeScanJobId = "";
 let activeEndpointJobId = "";
 let scanProgressValue = 0;
 let endpointProgressValue = 0;
+let scanStartedAt = 0;
+let endpointScanStartedAt = 0;
+let lastScanElapsedSeconds = 0;
+let lastEndpointElapsedSeconds = 0;
 let endpointScopePolicyTuning = false;
 let inventoryRiskFilter = "ALL";
 let inventorySourceFacet = "ALL";
 let inventoryFindingFacet = "ALL";
+let inventoryFrameworkFacets = new Set();
 let fileSearchIndex = new WeakMap();
 
 const ROW_PAGE_SIZE = 200;
@@ -978,6 +1061,14 @@ function normalizeProgress(progress, previous = 0, minimum = 0) {
   return Math.max(previous, value);
 }
 
+function smoothProgress(progress, previous = 0, minimum = 0) {
+  const requested = normalizeProgress(progress, previous, minimum);
+  if (requested >= 100) return 100;
+  if (requested <= previous) return previous;
+  const step = previous < 30 ? 4 : previous < 70 ? 3 : 2;
+  return Math.min(requested, previous + step);
+}
+
 function nextLiveProgress(current, serverProgress = 0, cap = 92) {
   const floor = normalizeProgress(serverProgress, current, 5);
   if (floor >= cap) return Math.min(99, floor);
@@ -985,41 +1076,64 @@ function nextLiveProgress(current, serverProgress = 0, cap = 92) {
   return Math.min(cap, Math.max(floor, current + step));
 }
 
-function setScanProgress(active, progress = 0, label = "Scanning...") {
+function formatElapsedTime(seconds = 0) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const minutes = Math.floor(total / 60);
+  const remainingSeconds = total % 60;
+  if (minutes <= 0) return `${remainingSeconds}s`;
+  return `${minutes}m ${remainingSeconds}s`;
+}
+
+function scanElapsedSeconds(startedAt = 0, fallback = 0) {
+  if (Number(fallback) > 0) return Number(fallback);
+  return startedAt ? (performance.now() - startedAt) / 1000 : 0;
+}
+
+function estimatedProgress(startedAt = 0, current = 0, cap = 88) {
+  const elapsed = scanElapsedSeconds(startedAt);
+  const target = Math.min(cap, 8 + Math.floor((1 - Math.exp(-elapsed / 18)) * (cap - 8)));
+  return Math.max(current, target);
+}
+
+function setScanProgress(active, progress = 0, label = "Scanning...", elapsedSeconds = 0) {
   scanProgress.classList.toggle("hidden", !active);
   scanProgress.classList.toggle("active", active);
   if (!active) {
     scanProgressValue = 0;
+    scanStartedAt = 0;
     if (scanProgressPercent) scanProgressPercent.textContent = "0%";
     scanProgressBar.style.width = "0%";
     return;
   }
-  scanProgressValue = normalizeProgress(progress, scanProgressValue, 0);
+  if (!scanStartedAt) scanStartedAt = performance.now();
+  scanProgressValue = smoothProgress(progress, scanProgressValue, 0);
   scanProgressLabel.textContent = label;
   scanProgressBar.style.width = `${scanProgressValue}%`;
   scanProgressBar.parentElement?.setAttribute("aria-valuemin", "0");
   scanProgressBar.parentElement?.setAttribute("aria-valuemax", "100");
   scanProgressBar.parentElement?.setAttribute("aria-valuenow", String(scanProgressValue));
-  if (scanProgressPercent) scanProgressPercent.textContent = `${scanProgressValue}%`;
+  if (scanProgressPercent) scanProgressPercent.textContent = `${scanProgressValue}% · ${formatElapsedTime(scanElapsedSeconds(scanStartedAt, elapsedSeconds))}`;
 }
 
-function setEndpointScanProgress(active, progress = 0, label = "Scanning endpoint...") {
+function setEndpointScanProgress(active, progress = 0, label = "Scanning endpoint...", elapsedSeconds = 0) {
   if (!endpointScanProgress || !endpointScanProgressLabel || !endpointScanProgressBar) return;
   endpointScanProgress.classList.toggle("hidden", !active);
   endpointScanProgress.classList.toggle("active", active);
   if (!active) {
     endpointProgressValue = 0;
+    endpointScanStartedAt = 0;
     if (endpointScanProgressPercent) endpointScanProgressPercent.textContent = "0%";
     endpointScanProgressBar.style.width = "0%";
     return;
   }
-  endpointProgressValue = normalizeProgress(progress, endpointProgressValue, 0);
+  if (!endpointScanStartedAt) endpointScanStartedAt = performance.now();
+  endpointProgressValue = smoothProgress(progress, endpointProgressValue, 0);
   endpointScanProgressLabel.textContent = label;
   endpointScanProgressBar.style.width = `${endpointProgressValue}%`;
   endpointScanProgressBar.parentElement?.setAttribute("aria-valuemin", "0");
   endpointScanProgressBar.parentElement?.setAttribute("aria-valuemax", "100");
   endpointScanProgressBar.parentElement?.setAttribute("aria-valuenow", String(endpointProgressValue));
-  if (endpointScanProgressPercent) endpointScanProgressPercent.textContent = `${endpointProgressValue}%`;
+  if (endpointScanProgressPercent) endpointScanProgressPercent.textContent = `${endpointProgressValue}% · ${formatElapsedTime(scanElapsedSeconds(endpointScanStartedAt, elapsedSeconds))}`;
 }
 
 function clearResultsFilter() {
@@ -1029,8 +1143,10 @@ function clearResultsFilter() {
   inventoryRiskFilter = "ALL";
   inventorySourceFacet = "ALL";
   inventoryFindingFacet = "ALL";
+  inventoryFrameworkFacets = new Set();
   if (inventorySourceFilter) inventorySourceFilter.value = "ALL";
   if (inventoryFindingFilter) inventoryFindingFilter.value = "ALL";
+  renderInventoryFrameworkFilter();
 }
 
 function summarizeExtensions(files = [], backendCounts = null) {
@@ -1367,8 +1483,9 @@ function renderProfile() {
   profilePanelTenant.textContent = currentTenant || "default";
   tenantSwitcher.value = currentTenant;
   const initial = (currentUser || "U").trim().charAt(0).toUpperCase();
+  const avatarImage = safeStorageGet(profileAvatarStorageKey());
   document.querySelectorAll(".profile-avatar").forEach((item) => {
-    item.textContent = initial || "U";
+    applyProfileAvatarElement(item, avatarImage, initial || "U");
   });
 }
 
@@ -1524,8 +1641,9 @@ function renderFindingsWorkspace() {
   findingsSignalSummary.className = "summary-list";
   findingsPrioritySummary.className = "summary-list";
   const sensitiveFiles = latestFiles.filter((file) => (file.findings || []).length);
-  const regulatedFiles = latestFiles.filter((file) => (file.findings || []).some((finding) => /pii|personal|gdpr|hipaa|pci|card|passport|ssn|iban/i.test(finding.type || finding.label || finding.pattern || "")));
-  const secretFiles = latestFiles.filter((file) => (file.findings || []).some((finding) => /secret|password|token|key|credential|private/i.test(finding.type || finding.label || finding.pattern || "")));
+  const findingRows = buildFindingQueueRows();
+  const regulatedFiles = latestFiles.filter((file) => (file.findings || []).some(isRegulatedFinding));
+  const secretFiles = latestFiles.filter((file) => (file.findings || []).some(isSecretFinding));
   findingsSignalSummary.innerHTML = stats.length
     ? `
       <div class="finding-kpi-grid">
@@ -1536,26 +1654,265 @@ function renderFindingsWorkspace() {
       ${renderFindingBars(stats, "finding-signal-bars")}
     `
     : '<div class="empty compact">No sensitive findings were detected in the latest scan.</div>';
-  const priorityFiles = latestFiles
-    .filter((file) => (file.findings || []).length || ["CRITICAL", "HIGH"].includes(getEffectiveRisk(file).level))
-    .sort((a, b) => getEffectiveRisk(b).score - getEffectiveRisk(a).score)
-    .slice(0, 10);
-  findingsPrioritySummary.innerHTML = priorityFiles.length
-    ? priorityFiles.map((file) => {
-        const risk = getEffectiveRisk(file);
-        const findingCount = (file.findings || []).length;
-        const source = file.source || file.share || "workspace";
-        return `
-          <div class="summary-row finding-file-card ${risk.level}">
-            <span>
-              <b>${escapeHtml(file.name || file.path || "Unknown file")}</b>
-              <small>${escapeHtml(source)} &middot; ${findingCount} finding${findingCount === 1 ? "" : "s"}</small>
-            </span>
-            <strong class="badge ${risk.level}">${risk.level}</strong>
-          </div>
-        `;
-      }).join("")
+  findingsPrioritySummary.innerHTML = findingRows.length
+    ? renderFindingQueueTable(findingRows.slice(0, 25))
     : '<div class="empty compact">No priority finding queue for the latest scan.</div>';
+}
+
+function buildFindingQueueRows() {
+  const rows = [];
+  latestFiles.forEach((file) => {
+    primaryFindingsForFile(file).forEach((finding) => {
+      const level = String(finding.risk || finding.severity || "LOW").toUpperCase();
+      rows.push({
+        file,
+        finding,
+        severity: level,
+        score: severityScore(level),
+        confidence: findingConfidenceLabel(finding),
+        framework: findingFrameworkText(finding),
+        dataElement: finding.data_element || finding.data_category || finding.personal_data_type || finding.category || "",
+        asset: file.asset_id || file.host_id || file.name || file.path || "Unknown asset",
+        location: findingLocationText(file, finding),
+        exposure: findingExposureText(file, finding),
+        occurrences: findingOccurrenceCount(finding),
+        uniqueRecords: findingUniqueRecordCount(finding),
+        status: finding.review_status || finding.workflow_status || finding.status || "Open",
+        owner: finding.data_owner || file.owner || file.department || "Unassigned",
+        sla: finding.sla || file.risk?.remediation?.sla || slaForSeverity(level),
+        lastSeen: finding.last_seen || file.last_scanned_at || file.modified || "",
+      });
+    });
+  });
+  return rows.sort((a, b) => b.score - a.score || b.occurrences - a.occurrences);
+}
+
+function severityScore(level = "LOW") {
+  const normalized = String(level || "LOW").toUpperCase();
+  return { CRITICAL: 95, HIGH: 80, MEDIUM: 55, LOW: 20 }[normalized] || 0;
+}
+
+function renderFindingQueueTable(rows) {
+  return `
+    <div class="report-register-wrap finding-queue-wrap">
+      <table class="report-register-table finding-queue-table">
+        <thead>
+          <tr><th>Severity</th><th>Confidence</th><th>Finding</th><th>Framework</th><th>Data Element</th><th>Asset</th><th>Exact Location</th><th>Protection State</th><th>Exposure</th><th>Occurrences</th><th>Unique Records</th><th>Status</th><th>Owner</th><th>SLA</th><th>Last Seen</th></tr>
+        </thead>
+        <tbody>
+          ${rows.map(({ file, finding, severity, confidence, framework, dataElement, asset, location, exposure, occurrences, uniqueRecords, status, owner, sla, lastSeen }) => `
+            <tr>
+              <td><span class="badge ${escapeHtml(severity)}">${escapeHtml(severity)}</span></td>
+              <td>${escapeHtml(confidence)}</td>
+              <td><strong>${escapeHtml(findingDisplayName(finding))}</strong></td>
+              <td><div class="framework-pill-row">${findingFrameworkBadges(finding)}</div></td>
+              <td>${escapeHtml(dataElement)}</td>
+              <td>${escapeHtml(asset)}</td>
+              <td>${escapeHtml(location)}</td>
+              <td>${escapeHtml(finding.protection_state || finding.encryption_state || "unknown")}</td>
+              <td>${escapeHtml(exposure)}</td>
+              <td>${escapeHtml(occurrences)}</td>
+              <td>${escapeHtml(uniqueRecords)}</td>
+              <td>${escapeHtml(status)}</td>
+              <td>${escapeHtml(owner)}</td>
+              <td>${escapeHtml(sla)}</td>
+              <td>${escapeHtml(lastSeen || "unknown")}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function primaryFindingsForFile(file) {
+  return (file?.findings || []).filter((finding) => String(finding.display_state || "").toLowerCase() !== "child_evidence");
+}
+
+function childFindingsFor(file, parent) {
+  const parentType = String(parent?.type || "");
+  const parentRule = String(parent?.rule_id || "");
+  return (file?.findings || []).filter((finding) => {
+    if (String(finding.display_state || "").toLowerCase() !== "child_evidence") return false;
+    const suppressedBy = String(finding.suppressed_by || "");
+    return suppressedBy === parentType || suppressedBy === parentRule || (parent.child_finding_types || []).includes(finding.type);
+  });
+}
+
+function isRegulatedFinding(finding = {}) {
+  const frameworks = findingFrameworks(finding);
+  const domain = String(finding.classification_domain || "").toLowerCase();
+  const category = String(finding.data_category || finding.category || "").toLowerCase();
+  return frameworks.some((item) => ["gdpr", "pci_dss", "hipaa", "nist_sp800_60_enterprise"].includes(item)) || domain.startsWith("regulated") || domain.startsWith("privacy") || domain.startsWith("nist") || category.startsWith("pci_") || category.startsWith("nist_");
+}
+
+function isSecretFinding(finding = {}) {
+  const domain = String(finding.classification_domain || "").toLowerCase();
+  const category = String(finding.data_category || finding.category || finding.finding_category || "").toLowerCase();
+  return domain === "secrets" || category.includes("credential") || category.includes("secret");
+}
+
+function selectedFrameworkScope() {
+  const fromReport = latestReport?.compliance_summary?.selected_frameworks || latestReport?.compliance_summary?.selected_framework_ids || [];
+  const fromPayload = readPayload().compliance_frameworks || [];
+  return [...new Set([...(fromReport || []), ...(fromPayload || [])].map(normalizeFrameworkId).filter((item) => item && item !== "generic"))];
+}
+
+function normalizeFrameworkId(value = "") {
+  const normalized = String(value || "").trim().toLowerCase().replace(/[-\s]+/g, "_");
+  const compact = normalized.replace(/[^a-z0-9]/g, "");
+  if (normalized === "pci" || normalized === "pci_dss") return "pci_dss";
+  if (["nist", "nist_sp800_60", "nist_sp800_60_enterprise"].includes(normalized) || ["nistsp80060", "nistsp80060enterprise"].includes(compact)) return "nist_sp800_60_enterprise";
+  if (normalized === "gdpr") return "gdpr";
+  return normalized || "generic";
+}
+
+function frameworkClass(value = "") {
+  const framework = normalizeFrameworkId(value);
+  if (framework === "nist_sp800_60_enterprise") return "framework-nist nist_sp800_60_enterprise";
+  if (framework === "pci_dss") return "framework-pci pci_dss";
+  if (framework === "gdpr") return "framework-gdpr gdpr";
+  return "framework-generic generic";
+}
+
+function allFindingFrameworks(finding = {}) {
+  const frameworks = Array.isArray(finding.frameworks) ? [...finding.frameworks] : [];
+  if (Array.isArray(finding.mapped_frameworks)) frameworks.push(...finding.mapped_frameworks);
+  if (Array.isArray(finding.framework_mappings)) {
+    finding.framework_mappings.forEach((item) => {
+      if (typeof item === "string") frameworks.push(item);
+      else frameworks.push(item.framework || item.framework_id || item.name || "");
+    });
+  }
+  if (Array.isArray(finding.requirement_mappings)) {
+    finding.requirement_mappings.forEach((item) => frameworks.push(item.framework || item.framework_id || ""));
+  }
+  if (finding.framework) frameworks.push(finding.framework);
+  return [...new Set(frameworks.map(normalizeFrameworkId).filter(Boolean))];
+}
+
+function findingFrameworks(finding = {}, { scoped = true } = {}) {
+  const frameworks = allFindingFrameworks(finding);
+  if (!scoped) return frameworks;
+  const selected = selectedFrameworkScope();
+  if (!selected.length) return frameworks;
+  const primary = normalizeFrameworkId(finding.framework);
+  const scopedFrameworks = frameworks.filter((framework) => {
+    if (framework === primary && framework !== "generic") return true;
+    return selected.includes(framework);
+  });
+  if (scopedFrameworks.length) return [...new Set(scopedFrameworks)];
+  return primary && primary !== "generic" ? [primary] : frameworks.filter((framework) => framework !== "gdpr");
+}
+
+function findingVisualFramework(finding = {}) {
+  const primary = normalizeFrameworkId(finding.framework);
+  if (["nist_sp800_60_enterprise", "pci_dss", "gdpr"].includes(primary)) return primary;
+  const selected = selectedFrameworkScope();
+  const frameworks = allFindingFrameworks(finding);
+  for (const framework of selected) {
+    if (frameworks.includes(framework)) return framework;
+  }
+  return frameworks.find((framework) => framework !== "generic") || primary || "generic";
+}
+
+function findingFrameworkText(finding = {}) {
+  const frameworks = findingFrameworks(finding);
+  if (frameworks.length) return frameworks.map(frameworkLabel).join(", ");
+  return "Unmapped";
+}
+
+function isNistFinding(finding = {}) {
+  return findingFrameworks(finding, { scoped: false }).includes("nist_sp800_60_enterprise")
+    || String(finding.type || finding.rule_id || "").toLowerCase().startsWith("nist_");
+}
+
+function frameworkLabel(framework = "") {
+  const normalized = normalizeFrameworkId(framework || "standard_scan");
+  if (normalized === "pci_dss") return "PCI DSS";
+  if (normalized === "nist_sp800_60_enterprise") return "NIST";
+  if (normalized === "gdpr") return "GDPR";
+  if (normalized === "hipaa") return "HIPAA";
+  return "Standard scan";
+}
+
+function findingFrameworkBadges(finding = {}, options = {}) {
+  const frameworks = findingFrameworks(finding, options);
+  const values = frameworks.length ? frameworks : ["standard_scan"];
+  return values.map((framework) => {
+    const normalized = normalizeFrameworkId(framework || "standard_scan");
+    const label = frameworkLabel(normalized);
+    return `<span class="framework-pill ${escapeHtml(frameworkClass(normalized))}">${escapeHtml(label)}</span>`;
+  }).join("");
+}
+
+function findingFrameworkStrip(findings = []) {
+  const values = new Set();
+  findings.forEach((finding) => {
+    const frameworks = findingFrameworks(finding);
+    (frameworks.length ? frameworks : ["standard_scan"]).forEach((framework) => {
+      const normalized = normalizeFrameworkId(framework || "standard_scan");
+      values.add(normalized);
+    });
+  });
+  return [...values].map((framework) => {
+    const normalized = normalizeFrameworkId(framework);
+    const label = frameworkLabel(normalized);
+    return `<span class="framework-pill ${escapeHtml(frameworkClass(normalized))}">${escapeHtml(label)}</span>`;
+  }).join("");
+}
+
+function findingConfidenceLabel(finding = {}) {
+  const value = finding.detection_confidence ?? finding.confidence ?? finding.mapping_confidence;
+  if (typeof value === "number") {
+    if (value >= 85) return "High";
+    if (value >= 60) return "Medium";
+    return "Low";
+  }
+  const normalized = String(value || "").trim();
+  return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : "Unknown";
+}
+
+function findingOccurrenceCount(finding = {}) {
+  return Number(finding.occurrence_count || finding.count || 1);
+}
+
+function findingUniqueRecordCount(finding = {}) {
+  if (finding.unique_value_count !== undefined) return Number(finding.unique_value_count || 0);
+  const fingerprints = finding.secure_value_fingerprints || finding.secure_fingerprints || [];
+  if (Array.isArray(fingerprints) && fingerprints.length) return new Set(fingerprints.map(String)).size;
+  const samples = finding.samples || [];
+  if (Array.isArray(samples) && samples.length) return new Set(samples.map(String)).size;
+  return 1;
+}
+
+function findingLocationText(file = {}, finding = {}) {
+  const occurrence = Array.isArray(finding.occurrences) ? finding.occurrences[0] || {} : {};
+  const parts = [
+    occurrence.file || file.path || file.name,
+    occurrence.line ? `line ${occurrence.line}` : "",
+    occurrence.page ? `page ${occurrence.page}` : "",
+    occurrence.sheet ? `sheet ${occurrence.sheet}` : "",
+    occurrence.row ? `row ${occurrence.row}` : "",
+    occurrence.column ? `column ${occurrence.column}` : "",
+    occurrence.JSONPath || occurrence.json_path || "",
+    occurrence.XPath || occurrence.xpath || "",
+    occurrence.table ? `${occurrence.schema || ""}.${occurrence.table}.${occurrence.column || ""}`.replace(/^\./, "") : "",
+  ].filter(Boolean);
+  return parts.join(" / ") || file.path || file.name || "unknown";
+}
+
+function findingExposureText(file = {}, finding = {}) {
+  const permissions = file.permissions || {};
+  if (finding.exposure_state) return finding.exposure_state;
+  if (permissions.public || permissions.wide_access) return "Broad access";
+  if (permissions.writable) return "Writable share";
+  if (file.source === "smb") return "SMB share";
+  return "Limited or unknown";
+}
+
+function slaForSeverity(level = "LOW") {
+  return level === "CRITICAL" ? "24 hours" : level === "HIGH" ? "3 business days" : level === "MEDIUM" ? "14 days" : "30 days";
 }
 
 function list(items) {
@@ -1601,7 +1958,7 @@ function renderRows(files) {
 
   const rows = page
     .map((file) => {
-      const rawFindings = file.findings || [];
+      const rawFindings = primaryFindingsForFile(file);
       const recommendations = file.risk?.dlp_recommendations || [];
       const reasons = file.risk?.reasons || [];
       const effectiveRisk = getEffectiveRisk(file);
@@ -1625,23 +1982,26 @@ function renderRows(files) {
         duplicateHashPath ? { type: "Duplicate hash path", count: 1 } : null,
       ].filter(Boolean);
       const displayFindings = integrityFindings.length ? [...rawFindings, ...integrityFindings] : rawFindings;
-      const findingChips = displayFindings.length
-        ? displayFindings.slice(0, 4).map((finding) => `<span class="finding-chip">${escapeHtml(finding.type || finding.label || "Signal")} <b>${escapeHtml(finding.count || 1)}</b></span>`).join("")
-        : '<span class="subtext">No sensitive signals</span>';
-      const moreFindings = displayFindings.length > 4
-        ? `<button type="button" class="detail-toggle finding-chip muted-chip" data-detail-type="findings" data-detail-key="${escapeHtml(key)}" title="Show all findings and matched keywords">+${displayFindings.length - 4}</button>`
-        : "";
-      const compliance = file.compliance || {};
-      const complianceChip = compliance.matched_frameworks?.length
-        ? `<span class="finding-chip compliance-chip">${escapeHtml(compliance.compliance_severity)} ${escapeHtml(compliance.compliance_score)} - ${escapeHtml((compliance.matched_framework_names || compliance.matched_frameworks).join(", "))}</span>`
+      const visibleFindingChips = displayFindings.filter((finding) => !isNistFinding(finding));
+      const findingChips = visibleFindingChips.length
+        ? visibleFindingChips.slice(0, 4).map((finding) => `<span class="finding-chip ${escapeHtml(frameworkClass(findingVisualFramework(finding)))}">${escapeHtml(findingDisplayName(finding))} <b>${escapeHtml(finding.count || 1)}</b></span>`).join("")
+        : displayFindings.length ? "" : '<span class="subtext">No sensitive signals</span>';
+      const frameworkStrip = displayFindings.length ? `<div class="finding-framework-strip">${findingFrameworkStrip(displayFindings)}</div>` : "";
+      const hiddenFindingCount = Math.max(0, displayFindings.length - Math.min(visibleFindingChips.length, 4));
+      const moreFindings = hiddenFindingCount > 0
+        ? `<button type="button" class="detail-toggle finding-chip muted-chip" data-detail-type="findings" data-detail-key="${escapeHtml(key)}" title="Show all findings and matched keywords">+${hiddenFindingCount}</button>`
         : "";
       const sourceName = file.source || file.share || "workspace";
       const path = file.path || file.name || "";
       const sha256 = fileHashValue(file);
       const fileInfoId = `file-info-${Math.abs(hashString(key))}`;
+      const rowFrameworkClass = "";
+      const copyPathButton = path
+        ? `<button type="button" class="icon-mini-btn copy-path-btn" data-copy-text="${escapeHtml(path)}" title="Copy path" aria-label="Copy file path">Copy</button>`
+        : "";
 
       return `
-        <tr class="${flash} severity-row ${level}" data-file-key="${escapeHtml(key)}">
+        <tr class="${flash} severity-row ${level} ${escapeHtml(rowFrameworkClass)}" data-file-key="${escapeHtml(key)}">
           <td>
             <div class="file-title polished-file-title">
               <button type="button" class="preview-toggle" data-preview="${escapeHtml(key)}" title="Show file preview" aria-label="Show file preview"><span class="preview-toggle-icon" aria-hidden="true"></span></button>
@@ -1663,14 +2023,14 @@ function renderRows(files) {
               ${duplicateHashPath ? '<span class="hash-change-chip duplicate-hash-chip">Duplicate hash path</span>' : ""}
             </div>
             ${fileFlags.length ? `<div class="file-flags polished-flags">${fileFlags.map((flag) => `<span>${escapeHtml(flag)}</span>`).join("")}</div>` : ""}
-            <div class="subtext path-subtext">${escapeHtml(path)}</div>
+            <div class="subtext path-subtext"><span>${escapeHtml(path)}</span>${copyPathButton}</div>
             ${preview}
           </td>
           <td>
             <div class="source-pill">${escapeHtml(sourceName)}</div>
             <div class="subtext">${escapeHtml(file.share || file.content_status || "scanned")}</div>
           </td>
-          <td><div class="finding-chip-wrap">${findingChips}${moreFindings}${complianceChip}</div></td>
+          <td><div class="finding-chip-wrap">${findingChips}${moreFindings}${frameworkStrip}</div></td>
           <td>
             <span class="badge ${level}">${escapeHtml(level)} ${escapeHtml(score)}</span>
             <div class="risk-mini-meter" style="--risk-score:${Math.max(0, Math.min(100, Number(score) || 0))}%"><span></span></div>
@@ -1708,6 +2068,10 @@ function getVisibleInventoryFiles(files = latestFiles) {
     const source = getInventorySourceValue(file);
     if (inventorySourceFacet !== "ALL" && source !== inventorySourceFacet) return false;
     if (inventoryFindingFacet !== "ALL" && !getFileFindingTypes(file).includes(inventoryFindingFacet)) return false;
+    if (inventoryFrameworkFacets.size) {
+      const frameworks = getFileFrameworks(file);
+      if (![...inventoryFrameworkFacets].some((framework) => frameworks.includes(framework))) return false;
+    }
     return !query || getFileSearchText(file).includes(query);
   });
 }
@@ -1756,15 +2120,61 @@ function updateInventoryFilterOptions(files = latestFiles) {
       .map((value) => `<option value="${escapeHtml(value)}" ${value === current ? "selected" : ""}>${escapeHtml(value === "ALL" ? "All finding types" : value)}</option>`)
       .join("");
   }
+  renderInventoryFrameworkFilter(files);
 }
 
 function getInventorySourceValue(file) {
   return String(file.source || file.share || "workspace").trim() || "workspace";
 }
 
+function inventoryFrameworkOptions(files = latestFiles) {
+  const allOptions = [
+    ["standard_scan", "Standard scan"],
+    ["gdpr", "GDPR"],
+    ["pci_dss", "PCI DSS"],
+    ["nist_sp800_60_enterprise", "NIST"],
+  ];
+  const counts = new Map(allOptions.map(([id]) => [id, 0]));
+  (files || []).forEach((file) => {
+    getFileFrameworks(file).forEach((framework) => {
+      counts.set(framework, (counts.get(framework) || 0) + 1);
+    });
+  });
+  return allOptions.map(([id, label]) => ({ id, label, count: counts.get(id) || 0 }));
+}
+
+function renderInventoryFrameworkFilter(files = latestFiles) {
+  if (!inventoryFrameworkFilter) return;
+  const options = inventoryFrameworkOptions(files);
+  inventoryFrameworkFilter.innerHTML = options.map(({ id, label, count }) => {
+    const checked = !inventoryFrameworkFacets.size || inventoryFrameworkFacets.has(id);
+    return `
+      <label class="inventory-framework-option ${checked ? "active" : ""}">
+        <input type="checkbox" value="${escapeHtml(id)}" ${checked ? "checked" : ""} />
+        <span>${escapeHtml(label)}</span>
+        <b>${escapeHtml(count)}</b>
+      </label>
+    `;
+  }).join("");
+}
+
+function getFileFrameworks(file = {}) {
+  const frameworks = new Set();
+  primaryFindingsForFile(file).forEach((finding) => {
+    const findingFrameworkValues = findingFrameworks(finding, { scoped: false });
+    if (findingFrameworkValues.length) {
+      findingFrameworkValues.forEach((framework) => frameworks.add(framework));
+    } else {
+      frameworks.add("standard_scan");
+    }
+  });
+  if (!frameworks.size) frameworks.add("standard_scan");
+  return [...frameworks];
+}
+
 function getFileFindingTypes(file) {
-  const findings = (file.findings || [])
-    .map((finding) => String(finding.type || finding.label || finding.pattern || "Signal").trim())
+  const findings = primaryFindingsForFile(file)
+    .map((finding) => String(findingDisplayName(finding) || finding.pattern || "Signal").trim())
     .filter(Boolean);
   if (isProtectedFile(file)) {
     findings.push("Protected / locked");
@@ -1776,6 +2186,33 @@ function getFileFindingTypes(file) {
     findings.push("Duplicate hash path");
   }
   return findings;
+}
+
+function findingDisplayName(finding = {}, language = "en") {
+  const framework = normalizeFrameworkId(finding.framework);
+  if (framework === "nist_sp800_60_enterprise" || String(finding.type || "").startsWith("nist_")) {
+    const category = normalizeKeywordCategory("nist_sp800_60_enterprise", finding.category_id || finding.category || "custom");
+    return keywordFindingTypeLabel(finding, "nist_sp800_60_enterprise", category);
+  }
+  if (language.startsWith("az") && finding.display_name_az) return cleanGeneratedTypeName(finding.display_name_az);
+  return cleanGeneratedTypeName(
+    finding.display_name
+      || finding.label
+      || finding.data_type
+      || finding.service
+      || finding.type
+      || finding.rule_id
+      || "Unnamed rule"
+  );
+}
+
+function cleanGeneratedTypeName(value = "") {
+  const text = String(value || "").replace(/_/g, " ").replace(/\bType\s+\d+\b/gi, "").replace(/\s+/g, " ").trim();
+  return text || "Unnamed rule";
+}
+
+function findingTechnicalType(finding = {}) {
+  return finding.technical_type || finding.type || finding.rule_id || "";
 }
 
 function getTopFacet(values) {
@@ -1851,7 +2288,6 @@ function hydrateNavigation() {
     security: "SO",
     admin: "AD",
     settings: "AR",
-    integrations: "IN",
     logic: "LG",
   };
   tabs.forEach((tab) => {
@@ -1975,27 +2411,177 @@ function openDetailDrawer(key, type) {
 }
 
 function renderFindingDetailList(file) {
-  const findings = file?.findings || [];
+  const findings = primaryFindingsForFile(file);
   if (!findings.length) {
     return '<p class="subtext">No findings were generated for this file.</p>';
   }
   return `
     <ol class="detail-list findings">
       ${findings.map((finding) => {
-        const evidence = finding.matched_keywords || finding.keywords || finding.samples || [];
-        const dataTypes = dataTypesForFinding(finding);
-        return `
-          <li>
-            <strong>${escapeHtml(finding.label || finding.type || "Finding")}</strong>
-            <span class="detail-meta-line">${escapeHtml(finding.risk || "Signal")} &middot; ${escapeHtml(finding.count || 1)} match${Number(finding.count || 1) === 1 ? "" : "es"}</span>
-            ${dataTypes.length ? `<div class="detail-chip-row">${dataTypes.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>` : ""}
-            ${finding.description ? `<p>${escapeHtml(finding.description)}</p>` : ""}
-            ${evidence.length ? `<div class="detail-evidence"><span>Matched keywords / samples</span><code>${escapeHtml(evidence.slice(0, 10).join(", "))}</code></div>` : ""}
-          </li>
-        `;
+        return renderFindingDetails(file, finding);
       }).join("")}
     </ol>
   `;
+}
+
+function complianceFindingDetailsForFile(file = {}) {
+  return [];
+}
+function renderFindingDetails(file, finding) {
+  return renderGenericFindingDetails(file, finding);
+}
+
+function renderGenericFindingDetails(file, finding) {
+  const dataTypes = dataTypesForFinding(finding);
+  const children = childFindingsFor(file, finding);
+  return `
+    <li class="${escapeHtml(frameworkClass(findingVisualFramework(finding)))}">
+      <strong>${escapeHtml(findingDisplayName(finding))}</strong>
+      <span class="detail-meta-line">${escapeHtml(finding.risk || "Signal")} &middot; ${escapeHtml(findingConfidenceLabel(finding))} confidence &middot; ${escapeHtml(findingOccurrenceCount(finding))} occurrence${findingOccurrenceCount(finding) === 1 ? "" : "s"}</span>
+      <div class="framework-pill-row detail-framework-row">${findingFrameworkBadges(finding)}</div>
+      ${dataTypes.length ? `<div class="detail-chip-row">${dataTypes.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>` : ""}
+      ${renderFindingMetadataGrid(file, finding)}
+      ${finding.description ? `<p>${escapeHtml(finding.description)}</p>` : ""}
+      ${renderFindingEvidenceSections(finding)}
+      ${finding.severity_rationale ? `<div class="detail-evidence"><span>Severity rationale</span><code>${escapeHtml(finding.severity_rationale)}</code></div>` : ""}
+      ${finding.remediation ? `<div class="detail-evidence"><span>Remediation</span><code>${escapeHtml(finding.remediation)}</code></div>` : ""}
+      ${children.length ? `<div class="detail-evidence"><span>Child evidence suppressed from primary queue</span><code>${escapeHtml(children.map((child) => `${findingDisplayName(child)} (${child.risk || "Signal"})`).join(", "))}</code></div>` : ""}
+    </li>
+  `;
+}
+
+function renderDetailSection(title, rows = {}) {
+  const entries = Object.entries(rows).filter(([, value]) => hasDisplayValue(value));
+  if (!entries.length) return "";
+  return `<div class="detail-evidence detail-section"><span>${escapeHtml(title)}</span><dl>${entries.map(([key, value]) => `<div><dt>${escapeHtml(key)}</dt><dd>${escapeHtml(formatDetailValue(value))}</dd></div>`).join("")}</dl></div>`;
+}
+
+function hasDisplayValue(value) {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  const text = String(value).trim();
+  return text !== "" && text.toUpperCase() !== "UNKNOWN";
+}
+
+function formatDetailValue(value) {
+  if (Array.isArray(value)) return value.filter(hasDisplayValue).map(formatDetailValue).join(", ");
+  if (typeof value === "object" && value !== null) return formatObject(value);
+  return String(value);
+}
+
+function formatObject(value) {
+  if (!value || typeof value !== "object") return "";
+  if (Array.isArray(value)) return value.map(formatDetailValue).filter(Boolean).join("; ");
+  return Object.entries(value).filter(([, item]) => hasDisplayValue(item)).map(([key, item]) => `${key}: ${formatDetailValue(item)}`).join("; ");
+}
+
+function formatList(value) {
+  return Array.isArray(value) ? value.filter(hasDisplayValue).join(", ") : value || "";
+}
+
+function formatSignals(value) {
+  if (!Array.isArray(value)) return "";
+  return value.map((item) => typeof item === "object" ? formatObject(item) : String(item)).filter(Boolean).join("; ");
+}
+
+function protectionSectionRows(finding = {}) {
+  const rows = {
+    "Protection state": finding.protection_state,
+    "Claimed protection": finding.claimed_protection_state,
+    "Verified protection": finding.verified_protection_state,
+    "Algorithm": finding.encryption_algorithm || finding.hash_algorithm,
+    "Tokenization": finding.token_provider,
+    "Masking": finding.masking_format,
+  };
+  return Object.values(rows).some((value) => hasDisplayValue(value)) ? rows : {};
+}
+
+function renderFindingMetadataGrid(file, finding) {
+  const requirementMappings = finding.requirement_mappings || [];
+  const pciRequirements = requirementMappings.length
+    ? requirementMappings.map((item) => `${item.framework || "PCI DSS"} ${item.framework_version || ""} ${item.requirement_id || ""}`.trim())
+    : finding.pci_requirements || [];
+  const rows = [
+    ["Rule ID", finding.rule_id],
+    ["Framework", findingFrameworkText(finding)],
+    ["PCI requirement", Array.isArray(pciRequirements) ? pciRequirements.join(", ") : pciRequirements],
+    ["NIST catalog", finding.catalog_version],
+    ["NIST catalog hash", finding.catalog_hash],
+    ["CIA impact", [finding.confidentiality_impact, finding.integrity_impact, finding.availability_impact].filter(Boolean).join(" / ")],
+    ["Overall impact", finding.overall_impact],
+    ["Handling tier", finding.handling_tier],
+    ["CHD/SAD", finding.pci_category],
+    ["Data element", finding.data_element || finding.data_category || finding.category],
+    ["Finding category", finding.finding_category],
+    ["Protection state", finding.protection_state || finding.encryption_state],
+    ["Storage state", finding.storage_state],
+    ["Authorization state", finding.authorization_state],
+    ["Entity role", finding.entity_role],
+    ["Environment", finding.environment],
+    ["Scope impact", finding.scope_impact || finding.logical_boundary],
+    ["Display state", finding.display_state],
+    ["Suppressed by", finding.suppressed_by],
+    ["Review status", finding.review_status || finding.status],
+    ["Exception status", finding.exception_status || (finding.exception_required ? "required" : "")],
+    ["Owner", finding.data_owner || file?.owner || file?.department],
+    ["Exact location", findingLocationText(file, finding)],
+  ].filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "");
+  if (!rows.length) return "";
+  return `<div class="detail-chip-row finding-metadata-grid">${rows.map(([label, value]) => `<span><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</span>`).join("")}</div>`;
+}
+
+function renderFindingEvidenceSections(finding) {
+  const sections = [
+    ["Matched schema/context keywords", finding.matched_keywords || finding.keywords || []],
+    ["Redacted value samples", finding.samples || []],
+    ["Structural evidence", compactEvidence([
+      finding.validation_status && `Validation: ${finding.validation_status}`,
+      finding.luhn_valid !== undefined && `Luhn: ${finding.luhn_valid}`,
+      finding.card_brand && `Brand: ${finding.card_brand}`,
+      finding.emv_tag && `EMV tag: ${finding.emv_tag}`,
+      finding.pin_block_format && `PIN block: ${finding.pin_block_format}`,
+    ])],
+    ["Correlation evidence", compactEvidence([
+      ...(finding.correlated_elements || []),
+      finding.logical_boundary && `Boundary: ${finding.logical_boundary}`,
+      finding.parent_finding_type && `Parent: ${finding.parent_finding_type}`,
+      finding.child_finding_types?.length && `Children: ${finding.child_finding_types.join(", ")}`,
+    ])],
+    ["NIST detection evidence", compactEvidence([
+      ...(finding.matched_signal_groups || []),
+      finding.detection_mode && `Detection mode: ${finding.detection_mode}`,
+      formatSignals(finding.contributing_signals),
+      formatSignals(finding.negative_signals),
+      finding.threshold && `Threshold: ${formatObject(finding.threshold)}`,
+    ])],
+    ["NIST classification context", compactEvidence([
+      finding.impact_basis && `Impact basis: ${finding.impact_basis}`,
+      finding.official_definition_en,
+      finding.source_kind && `Source kind: ${finding.source_kind}`,
+      finding.source_status && `Source status: ${finding.source_status}`,
+      finding.governance_status && `Governance: ${finding.governance_status}`,
+    ])],
+    ["Protection state", compactEvidence([
+      finding.claimed_protection_state && `Claimed: ${finding.claimed_protection_state}`,
+      finding.verified_protection_state && `Verified: ${finding.verified_protection_state}`,
+      finding.encryption_algorithm && `Algorithm: ${finding.encryption_algorithm}`,
+      finding.key_id && `Key ID: ${finding.key_id}`,
+      finding.token_provider && `Token provider: ${finding.token_provider}`,
+      finding.hash_algorithm && `Hash: ${finding.hash_algorithm}`,
+    ])],
+  ];
+  return sections
+    .filter(([, values]) => Array.isArray(values) ? values.length : values)
+    .map(([label, values]) => {
+      const listValues = Array.isArray(values) ? values : [values];
+      return `<div class="detail-evidence"><span>${escapeHtml(label)}</span><code>${escapeHtml(listValues.slice(0, 10).join(", "))}</code></div>`;
+    })
+    .join("");
+}
+
+function compactEvidence(values) {
+  return values.filter(Boolean).map(String);
 }
 
 function renderReasonDetailList(file) {
@@ -2003,11 +2589,11 @@ function renderReasonDetailList(file) {
   const reasons = file?.risk?.reasons || [];
   const findingReasonRows = (file?.findings || []).map((finding) => ({
     category: dataTypesForFinding(finding).join(", ") || "Sensitive signal",
-    reason: finding.description || `${finding.label || finding.type || "Finding"} detected`,
+    reason: finding.description || `${findingDisplayName(finding)} detected`,
   }));
   const rows = [
     ...complianceDetails.map((item) => ({
-      category: item.category || "Compliance mapping",
+      category: item.category || "Framework match",
       dataTypes: item.data_types || [],
       reason: item.reason || "",
     })),
@@ -2033,31 +2619,46 @@ function renderReasonDetailList(file) {
 }
 
 function dataTypesForFinding(finding = {}) {
-  const type = String(finding.type || "").toLowerCase();
-  const category = String(finding.category || "").toLowerCase();
-  const map = [
-    [/full_name|email|phone|address|birth|employee_id|customer|pii/, "Personal data"],
-    [/passport|national_id|ssn|fin|government/, "Government ID"],
-    [/health|medical|phi|diagnosis|insurance/, "Health / PHI"],
-    [/biometric|photo|face|signature|fingerprint/, "Biometric data"],
-    [/genetic|race|religious|political|sexual|union|special_category/, "Special-category data"],
-    [/payment|card|iban|swift|bank|tax|salary|invoice|financial/, "Financial records"],
-    [/hr|employee|benefits|background|timesheet|termination/, "HR / employee data"],
-    [/password|secret|token|key|credential|oauth|jwt|connection/, "Credentials / secrets"],
-    [/legal|contract|nda|litigation/, "Legal documents"],
-    [/source|repo|code|algorithm/, "Source code"],
-    [/security|incident|audit|vulnerability|firewall/, "Security operations"],
-  ];
-  const haystack = `${type} ${category}`;
-  const labels = map.filter(([pattern]) => pattern.test(haystack)).map(([, label]) => label);
-  return [...new Set(labels)];
+  const category = String(finding.data_category || finding.category || "").toLowerCase();
+  const pciCategory = String(finding.pci_category || "").toUpperCase();
+  const visualFramework = findingVisualFramework(finding);
+  if (visualFramework === "pci_dss" || pciCategory) {
+    const labels = [];
+    if (category === "pci_cardholder_data" || pciCategory === "CHD") labels.push("PCI Cardholder Data (CHD)");
+    if (category === "pci_sensitive_authentication_data" || pciCategory === "SAD") labels.push("PCI Sensitive Authentication Data (SAD)");
+    if (category === "pci_scope_context" || pciCategory === "CONTEXT") labels.push("PCI Scope Context");
+    if (finding.data_element) labels.push(String(finding.data_element));
+    if (finding.finding_category) labels.push(String(finding.finding_category));
+    return [...new Set(labels)];
+  }
+  const categoryLabels = {
+    pii: "Personal data",
+    personal_data: "Personal data",
+    government_ids: "Government ID",
+    health_data: "Health Data / Special Category",
+    biometric_data: "Biometric data",
+    genetic_data: "Special-category data",
+    special_category_context: "Special-category data",
+    financial_records: "Financial records",
+    hr_documents: "HR / employee data",
+    credentials_secrets: "Credentials / secrets",
+    credentials: "Credentials / secrets",
+    legal_documents: "Legal documents",
+    security_operations: "Security operations",
+  };
+  const labels = [
+    categoryLabels[category],
+    finding.personal_data_type && keywordCategoryLabel(finding.personal_data_type),
+    finding.finding_category,
+  ].filter((label) => label && !/compliance mapping/i.test(String(label)));
+  return [...new Set(labels.map(String))];
 }
 
 function inferReasonCategory(reason = "") {
   const text = String(reason).toLowerCase();
   if (/hr|employee|payroll|salary|full name|personal|email|phone/.test(text)) return "Personal / HR data";
   if (/passport|national|ssn|fin|government/.test(text)) return "Government ID";
-  if (/health|medical|patient|phi/.test(text)) return "Health / PHI";
+  if (/health|medical|patient|phi/.test(text)) return "Health Data / Special Category";
   if (/password|secret|token|key|credential/.test(text)) return "Credentials / secrets";
   if (/permission|broad|writable|everyone|access/.test(text)) return "Access exposure";
   if (/location|path|extension|archive|export/.test(text)) return "File context";
@@ -2253,12 +2854,12 @@ function renderComplianceLogicBlock(title, items = []) {
 }
 
 function renderComplianceKeywordLibraryPanel(item) {
-  const library = latestComplianceKeywordLibrary || {};
+  const library = latestComplianceKeywordLibraries[item.id] || (latestComplianceKeywordLibrary?.framework === item.id ? latestComplianceKeywordLibrary : {});
   const groups = library.groups || [];
   const customGroups = groups.filter((group) => group.source === "custom");
   const totalTerms = library.total_terms || 0;
   const customTerms = library.custom_terms || 0;
-  const typeOptions = keywordFindingTypeOptions(groups);
+  const typeOptions = keywordFindingTypeOptions(groups, item.id);
   const categoryOptions = keywordCategoryOptions(typeOptions);
   return `
     <section class="keyword-library-panel" data-keyword-framework="${escapeHtml(item.id)}">
@@ -2266,7 +2867,7 @@ function renderComplianceKeywordLibraryPanel(item) {
         <div>
           <span>Keyword library</span>
           <strong>Import / export detection terms</strong>
-          <p>Maintain tenant-specific GDPR dictionaries without replacing the built-in detection layer.</p>
+          <p>Maintain tenant-specific ${escapeHtml(item.name)} dictionaries without replacing the built-in detection layer.</p>
         </div>
         <div class="keyword-library-metrics">
           <span><b>${escapeHtml(totalTerms)}</b>Total terms</span>
@@ -2286,7 +2887,7 @@ function renderComplianceKeywordLibraryPanel(item) {
           <span>Finding type</span>
           <select data-keyword-type>
             <option value="all" data-keyword-option-category="all">All finding types</option>
-            ${typeOptions.map((option) => `<option value="${escapeHtml(option.type)}" data-keyword-option-category="${escapeHtml(option.category)}" data-keyword-option-label="${escapeHtml(option.label)}" data-keyword-option-risk="${escapeHtml(option.risk)}">${escapeHtml(option.label)}</option>`).join("")}
+            ${typeOptions.map((option) => `<option value="${escapeHtml(option.type)}" title="${escapeHtml(option.meta)}" data-keyword-option-category="${escapeHtml(option.category)}" data-keyword-option-label="${escapeHtml(option.label)}" data-keyword-option-risk="${escapeHtml(option.risk)}">${escapeHtml(option.label)}</option>`).join("")}
             <option value="__custom__" data-keyword-option-category="__custom__" hidden>Custom finding type...</option>
           </select>
         </label>
@@ -2296,7 +2897,7 @@ function renderComplianceKeywordLibraryPanel(item) {
             <option value="merge">Add only new terms</option>
             <option value="replace_type">Replace matching finding types</option>
             <option value="replace_category">Replace matching data categories</option>
-            <option value="replace_framework">Replace all custom GDPR terms</option>
+            <option value="replace_framework">Replace all custom ${escapeHtml(item.name)} terms</option>
           </select>
         </label>
         <label class="keyword-file-picker">
@@ -2334,7 +2935,7 @@ function renderComplianceKeywordLibraryPanel(item) {
         <button type="button" class="secondary-btn mini-btn" data-keyword-action="export-csv">Export CSV</button>
         <button type="button" class="secondary-btn mini-btn" data-keyword-action="template">Download template</button>
       </div>
-      <div id="keyword-import-status" class="keyword-import-status">${latestComplianceKeywordLibrary ? "Ready for import/export." : "Keyword library will load after sign-in."}</div>
+      <div id="keyword-import-status" class="keyword-import-status">${library.framework ? "Ready for import/export." : "Keyword library will load after sign-in."}</div>
       <div id="keyword-import-preview" class="keyword-import-preview hidden"></div>
       <div class="keyword-import-guide">
         <div>
@@ -2349,7 +2950,7 @@ function renderComplianceKeywordLibraryPanel(item) {
         </div>
         <div>
           <strong>Mode policy</strong>
-          <span>Add only is safest for production. Replace modes affect only the custom layer, never built-in GDPR detections.</span>
+          <span>Add only is safest for production. Replace modes affect only the custom layer, never built-in detections.</span>
           <code>preview before import</code>
         </div>
         <div>
@@ -2362,8 +2963,112 @@ function renderComplianceKeywordLibraryPanel(item) {
   `;
 }
 
-function keywordFindingTypeOptions(groups = []) {
-  const fallback = [
+const NIST_RULE_NAME_TAXONOMY = {
+  nist_identity_management: ["User Identity Records", "Account Registry Records", "Access Entitlement Records", "Privileged Access Records", "Authentication Event Records", "Identity Proofing Records", "Directory Synchronization Records"],
+  nist_privacy_pii: ["Sensitive Personally Identifiable Information", "General Privacy Information", "Contact Information", "Government Identifier Records", "Demographic Records", "Biometric Identifier Records", "Online Identifier Records", "Location Privacy Records", "Household and Family Records", "Financial Privacy Records", "Education Privacy Records", "Employment Privacy Records", "Health Privacy Records", "Behavioral Privacy Records", "Consent and Preference Records", "Privacy Case Records"],
+  nist_financial: ["Financial Account Records", "Payment Card and Transaction Records", "Bank Routing and Transfer Records", "Invoice and Billing Records", "Payroll Financial Records", "Treasury and Cash Management Records", "Audit-Ready Financial Statements"],
+  nist_health: ["Health Information", "Clinical Encounter Records", "Medication and Prescription Records", "Insurance and Benefits Records", "Genetic Information", "Mental Health and Substance Use Records", "Medical Device and Laboratory Records"],
+  nist_legal: ["Legal Matter Records", "Contract Records", "Law Enforcement Records", "Litigation Hold Records", "Case Investigation Records", "Regulatory Filing Records", "Evidence and Discovery Records"],
+  nist_hr: ["Personnel Records", "Military Personnel Records", "Employee Benefits Records", "Recruiting and Applicant Records", "Performance Review Records", "Workforce Investigation Records", "Training and Certification Records"],
+  nist_customer: ["Customer Records", "CRM Account Records", "Customer Support Records", "Sales Opportunity Records", "Customer Contract Records", "Customer Billing Records", "Customer Communications Records"],
+  nist_research: ["Research Data", "Experiment Results", "Clinical Research Records", "Product Design Records", "Prototype Evaluation Records", "Grant and Sponsored Research Records", "Research Collaboration Records"],
+  nist_security_operations: ["Sensitive Security Information", "Vulnerability Scans and Penetration Test Reports", "Incident Response Records", "Threat Intelligence Records", "Security Monitoring Logs", "Security Architecture Review Records", "Security Exception Records"],
+  nist_credentials_secrets: ["API Keys, Access Tokens and OAuth Secrets", "Private Keys and Certificates", "Service Account Credentials", "Database Connection Secrets", "Cloud Access Credentials", "Encryption Key Material", "Password and Recovery Secrets"],
+  nist_source_code: ["Source Code and Algorithms", "Build Pipeline Records", "Repository Metadata", "Software Bill of Materials", "Release and Deployment Records", "Code Review Records", "Package Signing Records"],
+  nist_infrastructure: ["Network Diagrams and Architecture", "System Architecture Records", "Firewall and Routing Configurations", "Cloud Infrastructure Inventory", "Endpoint and Server Inventory", "Privileged Infrastructure Access Records", "Backup and Recovery Architecture"],
+  nist_procurement: ["Procurement Records", "Vendor Due Diligence Records", "Purchase Order Records", "Supplier Contract Records", "Third-Party Risk Records", "Solicitation and Bid Records", "Vendor Performance Records"],
+  nist_export_control: ["Controlled Technical Information", "Export Controlled Research Records", "ITAR Technical Data", "EAR Controlled Technology Records", "Sanctions Screening Records", "Foreign National Access Records"],
+  nist_tax: ["Federal Taxpayer Information", "Tax Return Records", "Tax Account Transcripts", "Withholding and Payroll Tax Records", "Treasury Reporting Records", "Tax Audit Records"],
+  nist_audit: ["Audit and Compliance Evidence", "Control Test Evidence", "Policy Exception Records", "Risk Assessment Records", "Compliance Attestation Records", "Internal Audit Workpapers"],
+  nist_education: ["Student Records", "Academic Transcript Records", "Enrollment and Registration Records", "Financial Aid Records", "Student Conduct Records", "Education Accommodation Records"],
+  nist_public_safety: ["Public Safety Information", "Emergency Response Records", "Dispatch and Incident Records", "Critical Infrastructure Safety Records", "Responder Credential Records", "Public Warning Records"],
+  nist_geospatial: ["Geospatial and Facility Information", "Facility Floor Plans", "Critical Site Coordinates", "Utility and Infrastructure Maps", "Asset Location Records", "Restricted Area Mapping Records"],
+  nist_intellectual_property: ["Trade Secrets and Intellectual Property", "Patent Draft Records", "Invention Disclosure Records", "Product Roadmap Records", "Competitive Strategy Records", "Confidential Design Records"],
+  nist_public_context: ["Approved Public Release Context", "Publication Review Records", "Press Release Approval Records", "Public Dataset Release Records", "Disclosure Review Records", "Communication Clearance Records"],
+  nist_records_management: ["Records Retention Metadata", "Legal Hold Metadata", "Disposition Schedule Records", "Archive Inventory Records", "Records Classification Metadata", "Retention Exception Records"],
+};
+
+function keywordFindingTypeOptions(groups = [], framework = "gdpr") {
+  const fallback = keywordFallbackOptions(framework);
+  const source = groups.length ? groups : fallback;
+  const seen = new Set();
+  const options = [];
+  source.forEach((group) => {
+    const type = group.type || "";
+    if (!type || seen.has(type)) return;
+    seen.add(type);
+    const category = normalizeKeywordCategory(framework, group.category || group.category_id || "custom");
+    const label = keywordFindingTypeLabel(group, framework, category);
+    const risk = group.risk || "MEDIUM";
+    const tier = group.handling_tier || "";
+    const meta = [frameworkLabel(framework), keywordCategoryLabel(category), tier, risk].filter(Boolean).join(" · ");
+    options.push({ type, label, category, risk, meta });
+  });
+  return options.sort((a, b) => severitySortRank(a.risk) - severitySortRank(b.risk) || a.label.localeCompare(b.label));
+}
+
+function keywordFindingTypeLabel(group = {}, framework = "gdpr", category = "") {
+  if (framework === "nist_sp800_60_enterprise") {
+    const candidate = [group.display_name, group.official_name, group.service, group.label, group.data_type]
+      .map((value) => cleanGeneratedTypeName(value))
+      .find((value) => value && !isGeneratedTypeLabel(value) && !isCategoryOnlyNistLabel(value, category));
+    if (candidate) return candidate;
+    return nistTaxonomyName(group, category) || cleanGeneratedTypeName(group.rule_id || group.type || "Unnamed NIST finding");
+  }
+  return cleanGeneratedTypeName(group.display_name || group.label || group.data_type || group.service || group.type || "Unnamed finding");
+}
+
+function nistTaxonomyName(group = {}, category = "") {
+  const taxonomy = NIST_RULE_NAME_TAXONOMY[category] || [];
+  const ordinal = nistRuleOrdinal(group);
+  return taxonomy.length && ordinal >= 1 ? taxonomy[(ordinal - 1) % taxonomy.length] : "";
+}
+
+function nistRuleOrdinal(group = {}) {
+  const text = [group.type, group.rule_id, group.label, group.data_type].filter(Boolean).join(" ");
+  const match = text.match(/(?:type[_\s-]?|[-_])0*(\d{1,3})\b/i);
+  return match ? Math.max(1, Number(match[1]) || 1) : 1;
+}
+
+function isGeneratedTypeLabel(value = "") {
+  return /\bType\s+\d+\b/i.test(String(value || "")) || /_type_0*\d+\b/i.test(String(value || ""));
+}
+
+function isCategoryOnlyNistLabel(value = "", category = "") {
+  const normalizedValue = cleanGeneratedTypeName(value).toLowerCase();
+  const normalizedCategory = keywordCategoryLabel(category).replace(/^NIST\s+/i, "").toLowerCase();
+  return normalizedValue === normalizedCategory || normalizedValue === normalizedCategory.replace(/\s+information$/, "");
+}
+
+function severitySortRank(value = "") {
+  return { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }[String(value || "").toUpperCase()] ?? 9;
+}
+
+function keywordFallbackOptions(framework = "gdpr") {
+  if (framework === "pci_dss") {
+    return [
+      { type: "pci_chd_pan", label: "PCI-CHD-PAN - Primary Account Number", category: "pci_cardholder_data", risk: "CRITICAL" },
+      { type: "pci_chd_cardholder_name", label: "PCI-CHD-NAME - Cardholder Name", category: "pci_cardholder_data", risk: "HIGH" },
+      { type: "pci_chd_expiration_date", label: "PCI-CHD-EXP - Expiration Date", category: "pci_cardholder_data", risk: "HIGH" },
+      { type: "pci_chd_service_code", label: "PCI-CHD-SVC - Service Code", category: "pci_cardholder_data", risk: "HIGH" },
+      { type: "pci_enriched_chd_record", label: "PCI-CHD-COMPLETE - Complete CHD Record", category: "pci_cardholder_data", risk: "CRITICAL" },
+      { type: "pci_sad_track_data", label: "PCI-SAD-TRACK - Full Track Data", category: "pci_sensitive_authentication_data", risk: "CRITICAL" },
+      { type: "pci_sad_cvv", label: "PCI-SAD-CVV - CAV2 / CVC2 / CVV2 / CID", category: "pci_sensitive_authentication_data", risk: "CRITICAL" },
+      { type: "pci_sad_pin", label: "PCI-SAD-PIN - PIN", category: "pci_sensitive_authentication_data", risk: "CRITICAL" },
+      { type: "pci_sad_pin_block", label: "PCI-SAD-PIN-BLOCK - PIN Block", category: "pci_sensitive_authentication_data", risk: "CRITICAL" },
+      { type: "pci_composite_sad", label: "PCI-SAD-COMPOSITE - PAN + SAD", category: "pci_sensitive_authentication_data", risk: "CRITICAL" },
+      { type: "pci_payment_context", label: "PCI-CTX - Payment Scope Context", category: "pci_scope_context", risk: "MEDIUM" },
+    ];
+  }
+  if (framework === "nist_sp800_60_enterprise") {
+    return [
+      { type: "nist_privacy_pii_type_01", label: "NIST PII overlay", category: "nist_privacy_pii", risk: "HIGH" },
+      { type: "nist_credentials_secrets_type_01", label: "NIST credential overlay", category: "nist_credentials_secrets", risk: "CRITICAL" },
+      { type: "nist_security_operations_type_01", label: "NIST security operations overlay", category: "nist_security_operations", risk: "HIGH" },
+      { type: "nist_financial_type_01", label: "NIST financial records overlay", category: "nist_financial", risk: "HIGH" },
+    ];
+  }
+  return [
     { type: "gdpr_full_name", label: "Full name", category: "pii" },
     { type: "gdpr_email_address", label: "Email address", category: "contact" },
     { type: "gdpr_phone_number", label: "Phone number", category: "contact" },
@@ -2375,24 +3080,93 @@ function keywordFindingTypeOptions(groups = []) {
     { type: "gdpr_invoice_billing_transaction_log", label: "Customer / invoice", category: "financial" },
     { type: "gdpr_password_secret", label: "Password / secret", category: "credentials" },
   ];
-  const source = groups.length ? groups : fallback;
-  const seen = new Set();
-  const options = [];
-  source.forEach((group) => {
-    const type = group.type || "";
-    if (!type || seen.has(type)) return;
-    seen.add(type);
-    const label = group.label || type.replaceAll("_", " ");
-    const category = group.category || "custom";
-    const risk = group.risk || "MEDIUM";
-    options.push({ type, label, category, risk });
-  });
-  return options;
 }
 
 function keywordCategoryOptions(typeOptions = []) {
-  const categories = [...new Set(typeOptions.map((option) => option.category).filter(Boolean))].sort();
-  return [["all", "All categories"], ...categories.map((category) => [category, category.replaceAll("_", " ")])];
+  const counts = typeOptions.reduce((map, option) => {
+    if (option.category) map[option.category] = (map[option.category] || 0) + 1;
+    return map;
+  }, {});
+  const categories = Object.keys(counts).sort((a, b) => keywordCategoryLabel(a).localeCompare(keywordCategoryLabel(b)));
+  return [["all", "All categories"], ...categories.map((category) => [category, `${keywordCategoryLabel(category)} (${counts[category]})`])];
+}
+
+function normalizeKeywordCategory(framework, category) {
+  const normalized = String(category || "custom").trim().toLowerCase().replaceAll("-", "_").replaceAll(" ", "_");
+  if (framework === "nist_sp800_60_enterprise") return normalized.startsWith("nist_") || normalized === "custom" ? normalized : `nist_${normalized}`;
+  if (framework !== "pci_dss") return normalized;
+  const aliases = {
+    pci: "pci_scope_context",
+    pci_payment: "pci_scope_context",
+    payment: "pci_scope_context",
+    cardholder_data: "pci_cardholder_data",
+    chd: "pci_cardholder_data",
+    sensitive_authentication_data: "pci_sensitive_authentication_data",
+    sad: "pci_sensitive_authentication_data",
+  };
+  return aliases[normalized] || (normalized.startsWith("pci_") ? normalized : `pci_${normalized}`);
+}
+
+function keywordCategoryLabel(category) {
+  const labels = {
+    pci_cardholder_data: "PCI Cardholder Data (CHD)",
+    pci_sensitive_authentication_data: "PCI Sensitive Authentication Data (SAD)",
+    pci_scope_context: "PCI Scope Context",
+    pci_payment_secret: "PCI Payment Secret",
+    nist_privacy_pii: "NIST PII",
+    nist_credentials_secrets: "NIST credentials and secrets",
+    nist_security_operations: "NIST security operations",
+    nist_financial: "NIST financial records",
+    nist_health: "NIST health information",
+    nist_legal: "NIST legal information",
+    nist_hr: "NIST human resources",
+    nist_customer: "NIST customer records",
+    nist_compliance_mapping: "Mapped data",
+    nist_audit: "NIST audit",
+    nist_education: "NIST education",
+    nist_export_control: "NIST export control",
+    nist_geospatial: "NIST geospatial",
+    nist_identity_management: "NIST identity management",
+    nist_infrastructure: "NIST infrastructure",
+    nist_intellectual_property: "NIST intellectual property",
+    nist_procurement: "NIST procurement",
+    nist_public_context: "NIST public context",
+    nist_public_safety: "NIST public safety",
+    nist_records_management: "NIST records management",
+    nist_research: "NIST research",
+    nist_source_code: "NIST source code",
+    nist_tax: "NIST tax and treasury",
+    pii: "Personal data",
+    government_ids: "Government IDs",
+    financial: "Financial",
+    credentials: "Credentials",
+    health: "Health",
+    hr: "HR",
+  };
+  return labels[category] || String(category || "").replaceAll("_", " ");
+}
+
+function frameworkExportName(framework = "") {
+  const normalized = normalizeFrameworkId(framework);
+  if (normalized === "nist_sp800_60_enterprise") return "NIST";
+  if (normalized === "pci_dss") return "PCI_DSS";
+  if (normalized === "gdpr") return "GDPR";
+  return String(framework || "framework").replace(/[^a-z0-9_-]+/gi, "_");
+}
+
+function keywordLibraryExportView(library = {}, framework = "") {
+  const displayName = frameworkExportName(library.framework || framework);
+  return {
+    ...library,
+    framework: displayName,
+    catalog_status: library.catalog_status && typeof library.catalog_status === "object"
+      ? { ...library.catalog_status, framework: displayName }
+      : library.catalog_status,
+    groups: (library.groups || []).map((group) => ({
+      ...group,
+      framework: group.framework ? frameworkExportName(group.framework) : displayName,
+    })),
+  };
 }
 
 function updateKeywordCustomState(panel) {
@@ -2436,16 +3210,19 @@ function renderRiskRulesCache() {
   }
 }
 
-async function loadComplianceKeywordLibrary() {
+async function loadComplianceKeywordLibrary(framework = "gdpr") {
   if (!accessToken) return;
   try {
-    latestComplianceKeywordLibrary = await api("/api/compliance-keywords?framework=gdpr", null, "GET");
+    latestComplianceKeywordLibrary = await api(`/api/compliance-keywords?framework=${encodeURIComponent(framework)}`, null, "GET");
+    latestComplianceKeywordLibraries[framework] = latestComplianceKeywordLibrary;
     renderRiskRulesCache();
   } catch (error) {
     try {
+      if (framework !== "gdpr") throw error;
       const response = await fetch("/static/compliance_keywords_gdpr_builtin.json", { cache: "no-store" });
       if (!response.ok) throw new Error(`Static fallback failed: ${response.status}`);
       latestComplianceKeywordLibrary = await response.json();
+      latestComplianceKeywordLibraries[framework] = latestComplianceKeywordLibrary;
       renderRiskRulesCache();
       setKeywordImportStatus("Showing built-in GDPR keywords from static fallback. Restart backend to enable import/preview API.", "warning");
     } catch {
@@ -2454,10 +3231,17 @@ async function loadComplianceKeywordLibrary() {
   }
 }
 
-async function reloadComplianceKeywordLibraryInPlace() {
+async function loadAllComplianceKeywordLibraries() {
+  for (const item of COMPLIANCE_LOGIC) {
+    await loadComplianceKeywordLibrary(item.id);
+  }
+}
+
+async function reloadComplianceKeywordLibraryInPlace(framework = "gdpr") {
   const scrollX = window.scrollX;
   const scrollY = window.scrollY;
-  latestComplianceKeywordLibrary = await api("/api/compliance-keywords?framework=gdpr", null, "GET");
+  latestComplianceKeywordLibrary = await api(`/api/compliance-keywords?framework=${encodeURIComponent(framework)}`, null, "GET");
+  latestComplianceKeywordLibraries[framework] = latestComplianceKeywordLibrary;
   window.requestAnimationFrame(() => {
     window.scrollTo(scrollX, scrollY);
     window.requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
@@ -2510,11 +3294,31 @@ async function readKeywordImportPayload(panel) {
   const extension = file.name.toLowerCase().split(".").pop();
   if (extension === "json") {
     const parsed = JSON.parse(text);
+    const nistRuleOverlays = Array.isArray(parsed.rules)
+      ? parsed.rules.map((rule) => {
+          const groups = rule.detection?.keyword_groups || {};
+          return {
+            framework: parsed.framework || settings.framework,
+            language: parsed.language || settings.language,
+            category: rule.category_id || rule.category || settings.category,
+            type: rule.type,
+            label: rule.label || rule.type,
+            risk: rule.classification?.product_severity || "MEDIUM",
+            terms: [
+              ...(groups.primary_and_aliases || []),
+              ...(groups.schema_and_field_names || []),
+              ...(groups.azerbaijani_terms || []),
+            ],
+            negative_keywords: groups.negative_and_exclusion_context || [],
+            structured_field_names: groups.schema_and_field_names || [],
+          };
+        }).filter((group) => group.type)
+      : [];
     return {
       framework: parsed.framework || settings.framework,
       language: parsed.language || settings.language,
       mode: parsed.mode || settings.mode || "merge",
-      keywords: parsed.keywords || parsed.groups || [],
+      keywords: parsed.keywords || parsed.groups || nistRuleOverlays,
     };
   }
   if (extension === "csv") {
@@ -2614,7 +3418,7 @@ async function handleKeywordAction(action, panel) {
       const unknown = (result.unknown_types || []).length ? ` Unknown types: ${result.unknown_types.join(", ")}.` : "";
       const summary = `${result.new_terms || 0} new, ${result.duplicates || 0} duplicates, ${result.group_count || 0} groups.${unknown}`;
       if (action === "import") {
-        await reloadComplianceKeywordLibraryInPlace();
+        await reloadComplianceKeywordLibraryInPlace(payload.framework || "gdpr");
         showToast(unknown ? "Keyword import needs review" : "Keywords imported", summary, unknown ? "warning" : "success");
       } else {
         setKeywordImportStatus(`Preview: ${summary}`, unknown ? "warning" : "");
@@ -2630,7 +3434,7 @@ async function handleKeywordAction(action, panel) {
       } catch {
         template = buildKeywordTemplate(settings.framework);
       }
-      downloadFile(`${settings.framework}_keyword_template.json`, JSON.stringify(template, null, 2), "application/json;charset=utf-8");
+      downloadFile(`${frameworkExportName(settings.framework)}_keyword_template.json`, JSON.stringify(template, null, 2), "application/json;charset=utf-8");
       setKeywordImportStatus("Template downloaded.");
       renderKeywordImportPreview({ groups: template.keywords || [], new_terms: (template.keywords || []).reduce((total, group) => total + (group.terms || []).length, 0) }, panel);
       return;
@@ -2670,7 +3474,7 @@ function renderKeywordImportPreview(result, panel = document) {
             <strong>${escapeHtml(group.label || group.type || "Custom finding")}</strong>
           </div>
           <dl>
-            <div><dt>Category</dt><dd>${escapeHtml(group.category || "custom")}</dd></div>
+            <div><dt>Category</dt><dd>${escapeHtml(keywordCategoryLabel(group.category || "custom"))}</dd></div>
             <div><dt>Type</dt><dd>${escapeHtml(group.type || "")}</dd></div>
             <div><dt>Language</dt><dd>${escapeHtml(group.language || "custom")}</dd></div>
           </dl>
@@ -2685,6 +3489,46 @@ function renderKeywordImportPreview(result, panel = document) {
 }
 
 function buildKeywordTemplate(framework = "gdpr") {
+  if (framework === "pci_dss") {
+    return {
+      framework,
+      mode: "merge",
+      keywords: [
+        {
+          framework,
+          language: "custom",
+          category: "pci_cardholder_data",
+          type: "pci_chd_pan",
+          label: "Primary Account Number",
+          risk: "CRITICAL",
+          terms: ["primary account number", "card number", "full pan"]
+        },
+        {
+          framework,
+          language: "custom",
+          category: "pci_sensitive_authentication_data",
+          type: "pci_sad_cvv",
+          label: "Card Verification Code / Value",
+          risk: "CRITICAL",
+          terms: ["cvv", "cvc2", "card security code"]
+        },
+        {
+          framework,
+          language: "custom",
+          category: "pci_scope_context",
+          type: "pci_payment_context",
+          label: "Payment Scope Context",
+          risk: "MEDIUM",
+          terms: ["payment gateway", "cardholder data environment", "processor export"]
+        }
+      ],
+      notes: [
+        "PCI DSS categories should stay under pci_cardholder_data, pci_sensitive_authentication_data, or pci_scope_context.",
+        "Custom PCI context terms are triage evidence; CHD/SAD confirmation still depends on structural PCI detectors.",
+        "Raw PAN, CVV, PIN, and track values are not stored in findings."
+      ]
+    };
+  }
   return {
     framework,
     mode: "merge",
@@ -2740,7 +3584,7 @@ async function exportComplianceKeywords(framework, language, format) {
     headers: authHeaders(),
   });
   if (!response.ok) {
-    if (latestComplianceKeywordLibrary) {
+    if (latestComplianceKeywordLibraries[framework] || latestComplianceKeywordLibrary) {
       exportComplianceKeywordsFromClient(framework, language, format);
       return;
     }
@@ -2749,7 +3593,7 @@ async function exportComplianceKeywords(framework, language, format) {
   const blob = await response.blob();
   const disposition = response.headers.get("Content-Disposition") || "";
   const match = disposition.match(/filename="([^"]+)"/);
-  const filename = match?.[1] || `${framework}_keywords.${format}`;
+  const filename = match?.[1] || `${frameworkExportName(framework)}_keywords.${format}`;
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -2761,9 +3605,10 @@ async function exportComplianceKeywords(framework, language, format) {
 }
 
 function exportComplianceKeywordsFromClient(framework, language, format) {
-  const library = latestComplianceKeywordLibrary || { groups: [] };
-  const groups = (library.groups || []).filter((group) => !language || group.language === language || group.language === "built-in");
-  const filename = `${framework}_keywords_${language || "all"}.${format}`;
+  const library = latestComplianceKeywordLibraries[framework] || latestComplianceKeywordLibrary || { groups: [] };
+  const exportLibrary = keywordLibraryExportView(library, framework);
+  const groups = (exportLibrary.groups || []).filter((group) => !language || group.language === language || group.language === "built-in");
+  const filename = `${frameworkExportName(framework)}_keywords_${language || "all"}.${format}`;
   if (format === "csv") {
     const rows = [["framework", "language", "category", "type", "label", "source", "keyword"]];
     groups.forEach((group) => {
@@ -2775,7 +3620,7 @@ function exportComplianceKeywordsFromClient(framework, language, format) {
     downloadFile(filename, csv, "text/csv;charset=utf-8");
     return;
   }
-  downloadFile(filename, JSON.stringify({ ...library, groups }, null, 2), "application/json;charset=utf-8");
+  downloadFile(filename, JSON.stringify({ ...exportLibrary, groups }, null, 2), "application/json;charset=utf-8");
 }
 
 function renderLogicRuleCard(rule) {
@@ -2963,6 +3808,23 @@ function tenantStorageKey(key) {
   return `dspm-${currentTenant || "default"}-${key}`;
 }
 
+function profileAvatarStorageKey(username = currentUser, tenant = currentTenant) {
+  return `dspm-avatar-${String(tenant || "default").toLowerCase()}-${String(username || "user").toLowerCase()}`;
+}
+
+function applyProfileAvatarElement(element, imageData, fallbackInitial) {
+  if (!element) return;
+  if (imageData) {
+    element.textContent = "";
+    element.style.backgroundImage = `url("${imageData}")`;
+    element.classList.add("has-image");
+  } else {
+    element.style.backgroundImage = "";
+    element.textContent = fallbackInitial || "U";
+    element.classList.remove("has-image");
+  }
+}
+
 function safeStorageGet(key) {
   try {
     return window.localStorage.getItem(key);
@@ -3067,6 +3929,11 @@ function renderReportPreview() {
       </div>
 
       <div class="report-visual-grid">
+        ${renderPciScopeSummaryPanel(report.pciScope)}
+        ${renderGdprReportPanel(report.gdprReport)}
+      </div>
+
+      <div class="report-visual-grid">
         <div class="chart-panel report-card-scroll report-priority-card product-panel">
           <h5>Priority queue</h5>
           ${renderReportFileList(topFiles)}
@@ -3115,6 +3982,8 @@ function buildReportModel() {
     folders: groupFilesByFolder(latestFiles),
     comparison: buildReportComparisonRows(),
     compliance: latestReport?.compliance_summary || { enabled: false, total_compliance_findings: 0 },
+    pciScope: latestReport?.pci_scope_summary || { enabled: false },
+    gdprReport: latestReport?.gdpr_report || { enabled: false },
   };
 }
 
@@ -3134,15 +4003,77 @@ function renderComplianceSummaryPanel(compliance = latestReport?.compliance_summ
     <div class="chart-panel report-card-scroll product-panel compliance-report-panel">
       <h5>Compliance mapping</h5>
       <div class="compliance-score-row">
-        <div><span>Findings</span><strong>${escapeHtml(compliance.total_compliance_findings || 0)}</strong></div>
-        <div class="critical"><span>Critical</span><strong>${escapeHtml(compliance.critical || 0)}</strong></div>
-        <div class="high"><span>High</span><strong>${escapeHtml(compliance.high || 0)}</strong></div>
+        <div><span>Assets</span><strong>${escapeHtml(compliance.affected_asset_count || 0)}</strong></div>
+        <div><span>Files</span><strong>${escapeHtml(compliance.affected_file_count || compliance.files_with_compliance_matches || 0)}</strong></div>
+        <div><span>Finding groups</span><strong>${escapeHtml(compliance.finding_group_count || compliance.total_compliance_findings || 0)}</strong></div>
+        <div><span>Occurrences</span><strong>${escapeHtml(compliance.occurrence_count || 0)}</strong></div>
+        <div><span>Unique values</span><strong>${escapeHtml(compliance.unique_sensitive_value_count || 0)}</strong></div>
+        <div class="critical"><span>Critical findings</span><strong>${escapeHtml(compliance.critical || 0)}</strong></div>
+        <div class="high"><span>High findings</span><strong>${escapeHtml(compliance.high || 0)}</strong></div>
       </div>
       <div class="compliance-badge-row">${frameworks.map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>
       <h6>Top categories</h6>
-      ${categories.length ? categories.slice(0, 5).map((item) => `<div class="report-row"><div><strong>${escapeHtml(item.category)}</strong><span>${escapeHtml(item.count)} files</span></div></div>`).join("") : '<p class="subtext">No category mapping.</p>'}
+      ${categories.length ? categories.slice(0, 5).map((item) => `<div class="report-row"><div><strong>${escapeHtml(keywordCategoryLabel(item.category))}</strong><span>${escapeHtml(item.count)} finding groups</span></div></div>`).join("") : '<p class="subtext">No category mapping.</p>'}
       <h6>Top compliance files</h6>
       ${topFiles.length ? topFiles.slice(0, 5).map((item) => `<div class="report-row"><div><strong>${escapeHtml(item.file)}</strong><span>${escapeHtml((item.frameworks || []).join(", "))}</span></div><span class="badge ${escapeHtml(item.severity)}">${escapeHtml(item.severity)} ${escapeHtml(item.score)}</span></div>`).join("") : '<p class="subtext">No compliance findings.</p>'}
+    </div>
+  `;
+}
+
+function renderPciScopeSummaryPanel(summary = latestReport?.pci_scope_summary || {}) {
+  if (!summary.enabled) return "";
+  const categoryCounts = summary.category_finding_group_counts || summary.category_counts || {};
+  const protectionCounts = summary.protection_state_finding_group_counts || summary.protection_state_counts || {};
+  const candidateRows = summary.scope_candidates || [];
+  const sections = [
+    ["CHD", categoryCounts.CHD || 0],
+    ["SAD", categoryCounts.SAD || 0],
+    ["Unprotected PAN", protectionCounts.READABLE_FULL || protectionCounts.readable_full || 0],
+    ["Prohibited Storage", summary.sad_retention_candidate_count || 0],
+    ["Scope Candidates", summary.cde_candidate_count || 0],
+    ["Protection States", Object.keys(protectionCounts).length],
+    ["Exposure", Object.keys(summary.environment_finding_group_counts || summary.environment_counts || {}).length],
+    ["Retention", (summary.authorization_state_finding_group_counts || summary.authorization_state_counts || {}).POST_AUTH_CONFIRMED || 0],
+  ];
+  return `
+    <div class="chart-panel report-card-scroll product-panel compliance-report-panel">
+      <h5>PCI DSS</h5>
+      <div class="compliance-score-row">
+        <div><span>Overview</span><strong>${escapeHtml(summary.cde_candidate_count || 0)}</strong></div>
+        ${sections.map(([label, value]) => `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("")}
+      </div>
+      <h6>Scope candidates</h6>
+      ${candidateRows.slice(0, 5).map((item) => `<div class="report-row"><div><strong>${escapeHtml(item.file)}</strong><span>${escapeHtml(item.reason || "")}</span></div><span class="badge ${escapeHtml(item.severity || "LOW")}">${escapeHtml(item.severity || "LOW")}</span></div>`).join("") || '<p class="subtext">No PCI scope candidates.</p>'}
+    </div>
+  `;
+}
+
+function renderGdprReportPanel(report = latestReport?.gdpr_report || {}) {
+  if (!report.enabled) return "";
+  const categories = report.personal_data_by_category || [];
+  const special = report.special_category_data || [];
+  const owners = report.departments_business_owners || [];
+  const queueCount = (report.lawful_basis_review_queue || []).length;
+  const dpiaCount = (report.dpia_candidates || []).length;
+  const minimizationCount = (report.data_minimization_candidates || []).length;
+  return `
+    <div class="chart-panel report-card-scroll product-panel compliance-report-panel">
+      <h5>GDPR report</h5>
+      <div class="compliance-score-row">
+        <div><span>Personal data</span><strong>${escapeHtml(categories.reduce((sum, item) => sum + Number(item.count || 0), 0))}</strong></div>
+        <div><span>Special category</span><strong>${escapeHtml(special.reduce((sum, item) => sum + Number(item.count || 0), 0))}</strong></div>
+        <div><span>Owners</span><strong>${escapeHtml(owners.length)}</strong></div>
+        <div><span>Retention</span><strong>${escapeHtml((report.retention_violations || []).length)}</strong></div>
+        <div><span>Public exposure</span><strong>${escapeHtml((report.public_exposure || []).length)}</strong></div>
+        <div><span>Cross-border</span><strong>${escapeHtml((report.cross_border_locations || []).length)}</strong></div>
+        <div><span>Non-production</span><strong>${escapeHtml((report.non_production_copies || []).length)}</strong></div>
+        <div><span>Lawful basis</span><strong>${escapeHtml(queueCount)}</strong></div>
+        <div><span>DPIA</span><strong>${escapeHtml(dpiaCount)}</strong></div>
+        <div><span>Minimization</span><strong>${escapeHtml(minimizationCount)}</strong></div>
+        <div><span>DSR search</span><strong>${escapeHtml((report.data_subject_request_search || []).length)}</strong></div>
+      </div>
+      <h6>Personal data by category</h6>
+      ${categories.slice(0, 5).map((item) => `<div class="report-row"><div><strong>${escapeHtml(keywordCategoryLabel(item.category))}</strong><span>${escapeHtml(item.count)} occurrences</span></div></div>`).join("") || '<p class="subtext">No GDPR personal data categories.</p>'}
     </div>
   `;
 }
@@ -3167,7 +4098,7 @@ function renderComplianceMappingList(compliance = latestReport?.compliance_summa
 function reportComplianceText(file) {
   const compliance = file.compliance || {};
   if (!compliance.matched_frameworks?.length) return "No compliance mapping";
-  return `${(compliance.matched_framework_names || compliance.matched_frameworks).join(", ")}; ${compliance.compliance_severity} ${compliance.compliance_score}; ${(compliance.data_categories || []).join(", ")}`;
+  return `${(compliance.matched_framework_names || compliance.matched_frameworks).join(", ")}; ${compliance.compliance_severity} ${compliance.compliance_score}; ${(compliance.data_categories || []).map(keywordCategoryLabel).join(", ")}`;
 }
 
 function buildComplianceRows(report) {
@@ -3181,7 +4112,7 @@ function buildComplianceRows(report) {
       <td class="${escapeHtml(item.severity || "LOW")}">${escapeHtml(item.severity || "LOW")}</td>
       <td>${escapeHtml(item.score || 0)}</td>
       <td>${escapeHtml((item.frameworks || []).join("; "))}</td>
-      <td>${escapeHtml((item.categories || []).join("; "))}</td>
+      <td>${escapeHtml((item.categories || []).map(keywordCategoryLabel).join("; "))}</td>
       <td>${escapeHtml(item.remediation || "")}</td>
     </tr>
   `).join("");
@@ -3264,7 +4195,7 @@ function renderExecutiveExperience() {
     <div class="insight-card">
       <span>Sensitive files</span>
       <strong>${latestReport?.summary?.sensitive_files || countSensitiveFiles(latestFiles)}</strong>
-      <p>Files with PII, secrets, PCI, PHI, or ML context signals.</p>
+      <p>Files with PII, secrets, PCI, health data, or ML context signals.</p>
     </div>
     <div class="insight-card">
       <span>Hidden files</span>
@@ -3364,8 +4295,9 @@ function buildRiskDistribution(summary) {
 function buildFindingStats(limit = 6) {
   const counts = {};
   latestFiles.forEach((file) => {
-    (file.findings || []).forEach((finding) => {
-      counts[finding.type] = (counts[finding.type] || 0) + Number(finding.count || 1);
+    primaryFindingsForFile(file).forEach((finding) => {
+      const name = findingDisplayName(finding);
+      counts[name] = (counts[name] || 0) + Number(finding.count || 1);
     });
     if (hasHashChanged(file)) {
       counts["Hash changed"] = (counts["Hash changed"] || 0) + 1;
@@ -3992,7 +4924,11 @@ function exportPdf() {
     return;
   }
 
-  const reportWindow = window.open("", "_blank");
+  const popupWidth = Math.min(1280, Math.max(980, Math.round(window.screen?.availWidth * 0.82 || 1100)));
+  const popupHeight = Math.min(920, Math.max(720, Math.round(window.screen?.availHeight * 0.86 || 820)));
+  const popupLeft = Math.max(0, Math.round(((window.screen?.availWidth || popupWidth) - popupWidth) / 2));
+  const popupTop = Math.max(0, Math.round(((window.screen?.availHeight || popupHeight) - popupHeight) / 2));
+  const reportWindow = window.open("", "_blank", `width=${popupWidth},height=${popupHeight},left=${popupLeft},top=${popupTop},resizable=yes,scrollbars=yes`);
   if (!reportWindow) {
     setStatus("Popup blocked. Allow popups to open the PDF composer.");
     return;
@@ -4452,8 +5388,8 @@ function buildExecutiveReportHtml(mode = "word") {
               <div class="panel">
                 <h2>Compliance executive summary</h2>
                 <table>
-                  <thead><tr><th>Enabled</th><th>Frameworks</th><th>Findings</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th></tr></thead>
-                  <tbody><tr><td>${compliance.enabled ? "Yes" : "No"}</td><td>${escapeHtml(complianceFrameworks.join("; "))}</td><td>${escapeHtml(compliance.total_compliance_findings || 0)}</td><td>${escapeHtml(compliance.critical || 0)}</td><td>${escapeHtml(compliance.high || 0)}</td><td>${escapeHtml(compliance.medium || 0)}</td><td>${escapeHtml(compliance.low || 0)}</td></tr></tbody>
+                  <thead><tr><th>Enabled</th><th>Frameworks</th><th>Files</th><th>Finding groups</th><th>Occurrences</th><th>Unique values</th><th>Critical findings</th><th>High findings</th><th>Medium findings</th><th>Low findings</th></tr></thead>
+                  <tbody><tr><td>${compliance.enabled ? "Yes" : "No"}</td><td>${escapeHtml(complianceFrameworks.join("; "))}</td><td>${escapeHtml(compliance.affected_file_count || 0)}</td><td>${escapeHtml(compliance.finding_group_count || compliance.total_compliance_findings || 0)}</td><td>${escapeHtml(compliance.occurrence_count || 0)}</td><td>${escapeHtml(compliance.unique_sensitive_value_count || 0)}</td><td>${escapeHtml(compliance.critical || 0)}</td><td>${escapeHtml(compliance.high || 0)}</td><td>${escapeHtml(compliance.medium || 0)}</td><td>${escapeHtml(compliance.low || 0)}</td></tr></tbody>
                 </table>
               </div>
               <div class="panel">
@@ -4715,8 +5651,8 @@ function buildPolishedExcelWorkbookHtml() {
   const complianceRows = buildComplianceRows(report);
   const compliance = report.compliance || {};
   const frameworkRows = compliance.enabled
-    ? (compliance.selected_framework_names || compliance.selected_frameworks || []).map((item) => `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(compliance.total_compliance_findings || 0)}</td><td>${escapeHtml(compliance.critical || 0)}</td><td>${escapeHtml(compliance.high || 0)}</td></tr>`).join("")
-    : '<tr><td colspan="4">Compliance mapping was not enabled for this scan.</td></tr>';
+    ? (compliance.selected_framework_names || compliance.selected_frameworks || []).map((item) => `<tr><td>${escapeHtml(item)}</td><td>${escapeHtml(compliance.affected_file_count || 0)}</td><td>${escapeHtml(compliance.finding_group_count || compliance.total_compliance_findings || 0)}</td><td>${escapeHtml(compliance.occurrence_count || 0)}</td><td>${escapeHtml(compliance.critical || 0)}</td><td>${escapeHtml(compliance.high || 0)}</td></tr>`).join("")
+    : '<tr><td colspan="6">Compliance mapping was not enabled for this scan.</td></tr>';
   const complianceRemediationRows = compliance.enabled
     ? (compliance.remediation_priorities || []).map((item) => `<tr><td>${escapeHtml(item.control)}</td><td>${escapeHtml(item.count)}</td><td>Review owner, reduce broad access, encrypt sensitive data, and validate retention.</td></tr>`).join("")
     : '<tr><td colspan="3">No compliance remediation priorities.</td></tr>';
@@ -4777,8 +5713,8 @@ function buildPolishedExcelWorkbookHtml() {
 
         <h2 class="section-break">Compliance Summary</h2>
         <table class="kpi">
-          <tr><th>Enabled</th><th>Frameworks</th><th>Findings</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th></tr>
-          <tr><td>${compliance.enabled ? "Yes" : "No"}</td><td>${escapeHtml((compliance.selected_framework_names || compliance.selected_frameworks || []).join("; "))}</td><td>${escapeHtml(compliance.total_compliance_findings || 0)}</td><td class="CRITICAL">${escapeHtml(compliance.critical || 0)}</td><td class="HIGH">${escapeHtml(compliance.high || 0)}</td><td class="MEDIUM">${escapeHtml(compliance.medium || 0)}</td><td class="LOW">${escapeHtml(compliance.low || 0)}</td></tr>
+          <tr><th>Enabled</th><th>Frameworks</th><th>Files</th><th>Finding groups</th><th>Occurrences</th><th>Unique values</th><th>Critical findings</th><th>High findings</th><th>Medium findings</th><th>Low findings</th></tr>
+          <tr><td>${compliance.enabled ? "Yes" : "No"}</td><td>${escapeHtml((compliance.selected_framework_names || compliance.selected_frameworks || []).join("; "))}</td><td>${escapeHtml(compliance.affected_file_count || 0)}</td><td>${escapeHtml(compliance.finding_group_count || compliance.total_compliance_findings || 0)}</td><td>${escapeHtml(compliance.occurrence_count || 0)}</td><td>${escapeHtml(compliance.unique_sensitive_value_count || 0)}</td><td class="CRITICAL">${escapeHtml(compliance.critical || 0)}</td><td class="HIGH">${escapeHtml(compliance.high || 0)}</td><td class="MEDIUM">${escapeHtml(compliance.medium || 0)}</td><td class="LOW">${escapeHtml(compliance.low || 0)}</td></tr>
         </table>
         <table><tr><th>#</th><th>File</th><th>Path</th><th>Severity</th><th>Score</th><th>Frameworks</th><th>Categories</th><th>Remediation</th></tr>${complianceRows || '<tr><td colspan="8">No compliance findings</td></tr>'}</table>
 
@@ -4792,7 +5728,7 @@ function buildPolishedExcelWorkbookHtml() {
         </table>
 
         <h2 class="section-break">Framework Mapping</h2>
-        <table><tr><th>Framework</th><th>Total compliance findings</th><th>Critical</th><th>High</th></tr>${frameworkRows}</table>
+        <table><tr><th>Framework</th><th>Files</th><th>Finding groups</th><th>Occurrences</th><th>Critical findings</th><th>High findings</th></tr>${frameworkRows}</table>
 
         <h2 class="section-break">Remediation Plan</h2>
         <table><tr><th>#</th><th>File</th><th>Risk</th><th>Score</th><th>Owner</th><th>SLA</th><th>Action</th></tr>${remediationRows || '<tr><td colspan="7">No remediation actions required</td></tr>'}</table>
@@ -4920,12 +5856,13 @@ async function ensureCredential(payload) {
 async function runQueuedScan(payload) {
   const job = await api("/api/scan", { ...payload, async_scan: true, save_report: true });
   activeScanJobId = job.id;
+  scanStartedAt = performance.now();
   if (scanCancelBtn) {
     scanCancelBtn.classList.remove("hidden");
     scanCancelBtn.disabled = false;
   }
   setStatus(`Scan queued: ${job.id}`);
-  setScanProgress(true, job.progress || 5, "Scan queued...");
+  setScanProgress(true, job.progress || 5, "Scan queued...", job.elapsed_seconds || 0);
   try {
     return await pollScan(job.id);
   } finally {
@@ -4940,20 +5877,22 @@ async function runQueuedScan(payload) {
 async function runQueuedEndpointScan(payload) {
   const job = await api("/api/endpoint/scan", { ...payload, async_scan: true, save_report: true });
   activeEndpointJobId = job.id;
+  endpointScanStartedAt = performance.now();
   if (endpointCancelBtn) {
     endpointCancelBtn.classList.remove("hidden");
     endpointCancelBtn.disabled = false;
   }
   endpointStatus.textContent = `Endpoint scan queued: ${job.id}`;
-  setEndpointScanProgress(true, job.progress || 5, "Endpoint scan queued...");
+  setEndpointScanProgress(true, job.progress || 5, "Endpoint scan queued...", job.elapsed_seconds || 0);
   try {
     return await pollScan(job.id, (polledJob) => {
-      const displayedProgress = nextLiveProgress(endpointProgressValue, polledJob.progress || 0, 92);
+      const displayedProgress = smoothProgress(polledJob.progress || 0, endpointProgressValue, 5);
       endpointStatus.textContent = `${polledJob.message} (${displayedProgress}%)`;
       setEndpointScanProgress(
         true,
         displayedProgress,
-        polledJob.message || "Scanning endpoint..."
+        polledJob.message || "Scanning endpoint...",
+        polledJob.elapsed_seconds || 0
       );
     });
   } finally {
@@ -5000,15 +5939,19 @@ async function pollScan(jobId, onProgress = null) {
     if (onProgress) {
       onProgress(job);
     } else {
-      const displayedProgress = nextLiveProgress(scanProgressValue, job.progress || 0, 92);
+      const displayedProgress = smoothProgress(job.progress || 0, scanProgressValue, 5);
       setStatus(`${job.message} (${displayedProgress}%)`);
-      setScanProgress(true, displayedProgress, job.message || "Scanning...");
+      setScanProgress(true, displayedProgress, job.message || "Scanning...", job.elapsed_seconds || 0);
     }
     if (job.status === "completed") {
+      const elapsedSeconds = job.elapsed_seconds || scanElapsedSeconds(onProgress ? endpointScanStartedAt : scanStartedAt);
       if (onProgress) {
-        onProgress({ ...job, progress: 100, message: "Completed" });
+        onProgress({ ...job, progress: 100, message: "Completed", elapsed_seconds: elapsedSeconds });
       } else {
-        setScanProgress(true, 100, "Scan completed");
+        setScanProgress(true, 100, "Scan completed", elapsedSeconds);
+      }
+      if (job.result && typeof job.result === "object") {
+        job.result.__job_elapsed_seconds = elapsedSeconds;
       }
       return job.result;
     }
@@ -5484,60 +6427,6 @@ async function exportDlpPolicy() {
   dlpPolicyOutput.textContent = JSON.stringify(result, null, 2);
 }
 
-function renderIntegrations() {
-  const items = [
-    ["SMB / file server", "Active", "Vault-backed scan connector with share traversal."],
-    ["Local folder", "Active", "Offline evidence review, demos, and local path scans."],
-    ["Credential vault", "Active", "Encrypted local vault now; Vault/AWS adapter can replace it."],
-    ["Async queue", "Active", "In-process jobs today; Celery + Redis slot is ready."],
-    ["Alerts", "Adapter", "Webhook-ready threshold alerting for critical exposure."],
-    ["DLP export", "Active", "Policy skeleton export from customer asset rules."],
-    ["SharePoint / OneDrive", "Planned", "Graph API connector space reserved."],
-    ["AWS S3 / Azure Blob", "Planned", "Object storage collector slot reserved."],
-    ["Google Drive", "Planned", "Workspace connector slot reserved."],
-    ["Jira / ServiceNow", "Planned", "Remediation ticket workflow slot reserved."],
-    ["Slack / Teams", "Planned", "Notification connector slot reserved."],
-    ["SIEM export", "Planned", "Splunk/QRadar audit export slot reserved."],
-  ];
-  integrationDiagram.innerHTML = `
-    <svg viewBox="0 0 820 430" class="architecture-svg" role="img" aria-label="DSPM reference architecture">
-      <defs>
-        <marker id="arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z"></path>
-        </marker>
-      </defs>
-      <path class="arch-lane" d="M150 104 H318" marker-end="url(#arch-arrow)"></path>
-      <path class="arch-lane" d="M150 214 H318" marker-end="url(#arch-arrow)"></path>
-      <path class="arch-lane" d="M150 324 H318" marker-end="url(#arch-arrow)"></path>
-      <path class="arch-lane" d="M470 214 H640" marker-end="url(#arch-arrow)"></path>
-      <path class="arch-lane soft" d="M394 144 V96 H640" marker-end="url(#arch-arrow)"></path>
-      <path class="arch-lane soft" d="M394 284 V334 H640" marker-end="url(#arch-arrow)"></path>
-
-      <g class="arch-box source"><rect x="30" y="64" width="130" height="80" rx="10"></rect><text x="95" y="98">File shares</text><text x="95" y="119">SMB / Local</text></g>
-      <g class="arch-box source"><rect x="30" y="174" width="130" height="80" rx="10"></rect><text x="95" y="208">Cloud stores</text><text x="95" y="229">S3 / Drive</text></g>
-      <g class="arch-box source"><rect x="30" y="284" width="130" height="80" rx="10"></rect><text x="95" y="318">SaaS apps</text><text x="95" y="339">Graph API</text></g>
-
-      <g class="arch-box core"><rect x="318" y="144" width="168" height="140" rx="14"></rect><text x="402" y="196">DSPM Engine</text><text x="402" y="221">Queue + Detection</text><text x="402" y="244">Risk scoring</text></g>
-
-      <g class="arch-box side"><rect x="640" y="56" width="140" height="80" rx="10"></rect><text x="710" y="91">Vault</text><text x="710" y="112">Secrets</text></g>
-      <g class="arch-box side"><rect x="640" y="174" width="140" height="80" rx="10"></rect><text x="710" y="209">Tenant store</text><text x="710" y="230">History / Audit</text></g>
-      <g class="arch-box side"><rect x="640" y="294" width="140" height="80" rx="10"></rect><text x="710" y="329">Outputs</text><text x="710" y="350">Reports / Alerts</text></g>
-    </svg>
-  `;
-  integrationGrid.innerHTML = items
-    .map(
-      ([name, status, description]) => `
-        <article class="integration-card ${status.toLowerCase()}">
-          <span>${escapeHtml(status)}</span>
-          <h4>${escapeHtml(name)}</h4>
-          <p>${escapeHtml(description)}</p>
-          <button type="button" class="secondary-btn mini-btn">Configure</button>
-        </article>
-      `
-    )
-    .join("");
-}
-
 document.querySelectorAll("[data-extension-preset]").forEach((button) => {
   button.addEventListener("click", () => applyExtensionPreset(button.dataset.extensionPreset, allowedExtensionsList, extensionSearch));
 });
@@ -5631,10 +6520,9 @@ form.addEventListener("submit", async (event) => {
   renderSkeletonRows();
   renderScanRunningContext("file-server", "Scanning file-server or local dataset. Results will update across Overview, Inventory, Findings, Exposure, Risk, and Endpoint context.");
   setScanProgress(true, 8, "Preparing scan...");
-  let simulatedProgress = 8;
+  scanStartedAt = performance.now();
   const progressTimer = window.setInterval(() => {
-    simulatedProgress = Math.min(92, simulatedProgress + Math.max(2, Math.round((92 - simulatedProgress) * 0.16)));
-    setScanProgress(true, simulatedProgress, "Scanning...");
+    setScanProgress(true, estimatedProgress(scanStartedAt, scanProgressValue, 88), "Collecting and analyzing files...");
   }, 700);
   try {
     requireAuth();
@@ -5654,9 +6542,10 @@ form.addEventListener("submit", async (event) => {
     applyScanReport(report, "file-server");
     await refreshHashComparison();
     const diagnostics = summarizeFileServerDiagnostics(report);
-    setStatus(`Scan completed and report.json updated.${diagnostics ? ` ${diagnostics}` : ""}`);
-    setScanProgress(true, 100, "Scan completed");
-    showToast("Scan completed", `${latestFiles.length} files found`, latestReport.summary?.critical ? "danger" : "success");
+    lastScanElapsedSeconds = report.__job_elapsed_seconds || scanElapsedSeconds(scanStartedAt);
+    setStatus(`Scan completed in ${formatElapsedTime(lastScanElapsedSeconds)} and report.json updated.${diagnostics ? ` ${diagnostics}` : ""}`);
+    setScanProgress(true, 100, "Scan completed", lastScanElapsedSeconds);
+    showToast("Scan completed", `${latestFiles.length} files found · ${formatElapsedTime(lastScanElapsedSeconds)}`, latestReport.summary?.critical ? "danger" : "success");
     if (latestReport.summary?.critical) {
       showToast("Critical exposure", `${latestReport.summary.critical} critical files found`, "danger");
     }
@@ -5755,9 +6644,9 @@ endpointScanBtn.addEventListener("click", async () => {
   renderSkeletonRows();
   renderScanRunningContext("endpoint", "Scanning endpoint paths through WinRM. Results will update across Overview, Inventory, Findings, Exposure, Risk, and File Server context.");
   setEndpointScanProgress(true, 8, "Preparing endpoint scan...");
+  endpointScanStartedAt = performance.now();
   const endpointProgressTimer = window.setInterval(() => {
-    const current = Number.parseFloat(endpointScanProgressBar?.style.width || "8") || 8;
-    setEndpointScanProgress(true, Math.min(current + 7, 88), "Searching endpoint paths...");
+    setEndpointScanProgress(true, estimatedProgress(endpointScanStartedAt, endpointProgressValue, 88), "Collecting endpoint files...");
   }, 900);
   try {
     requireAuth();
@@ -5781,11 +6670,12 @@ endpointScanBtn.addEventListener("click", async () => {
     await refreshHashComparison();
     const extensionCounts = summarizeExtensions(latestFiles, report.endpoint?.extension_counts);
     const diagnostics = summarizeEndpointDiagnostics(report.endpoint);
-    endpointStatus.textContent = `Endpoint scan completed. ${latestFiles.length} files analyzed. ${extensionCounts} ${diagnostics}`;
+    lastEndpointElapsedSeconds = report.__job_elapsed_seconds || scanElapsedSeconds(endpointScanStartedAt);
+    endpointStatus.textContent = `Endpoint scan completed in ${formatElapsedTime(lastEndpointElapsedSeconds)}. ${latestFiles.length} files analyzed. ${extensionCounts} ${diagnostics}`;
     if (endpointViewOverviewBtn) endpointViewOverviewBtn.classList.remove("hidden");
-    setStatus("Endpoint scan completed and report.json updated.");
-    setEndpointScanProgress(true, 100, "Endpoint scan completed");
-    showToast("Endpoint scan completed", `${latestFiles.length} files found`, latestReport.summary?.critical ? "danger" : "success");
+    setStatus(`Endpoint scan completed in ${formatElapsedTime(lastEndpointElapsedSeconds)} and report.json updated.`);
+    setEndpointScanProgress(true, 100, "Endpoint scan completed", lastEndpointElapsedSeconds);
+    showToast("Endpoint scan completed", `${latestFiles.length} files found · ${formatElapsedTime(lastEndpointElapsedSeconds)}`, latestReport.summary?.critical ? "danger" : "success");
     await loadHistory();
   } catch (error) {
     endpointStatus.textContent = `Endpoint scan failed: ${error.message}`;
@@ -5851,19 +6741,36 @@ inventoryFindingFilter?.addEventListener("change", () => {
   renderRows(latestFiles);
 });
 
+inventoryFrameworkFilter?.addEventListener("change", () => {
+  const checked = [...inventoryFrameworkFilter.querySelectorAll("input[type='checkbox']:checked")].map((input) => input.value);
+  const allValues = inventoryFrameworkOptions(latestFiles).map((item) => item.id);
+  inventoryFrameworkFacets = checked.length && checked.length < allValues.length ? new Set(checked) : new Set();
+  renderedRowsLimit = ROW_PAGE_SIZE;
+  renderRows(latestFiles);
+});
+
 inventoryClearFiltersBtn?.addEventListener("click", () => {
   inventoryRiskFilter = "ALL";
   inventorySourceFacet = "ALL";
   inventoryFindingFacet = "ALL";
+  inventoryFrameworkFacets = new Set();
   if (filterInput) filterInput.value = "";
   renderedRowsLimit = ROW_PAGE_SIZE;
   renderRows(latestFiles);
+  renderFindingsWorkspace();
 });
 
 document.addEventListener("click", (event) => {
   if (event.target.closest("#load-more-results")) {
     renderedRowsLimit += ROW_PAGE_SIZE;
     renderRows(latestFiles);
+    return;
+  }
+  const copyAction = event.target.closest("[data-copy-text]");
+  if (copyAction) {
+    copyText(copyAction.dataset.copyText || "")
+      .then(() => showToast("Copied", "Path copied to clipboard.", "success"))
+      .catch((error) => showToast("Copy failed", error.message, "danger"));
     return;
   }
   const keywordAction = event.target.closest("[data-keyword-action]");
@@ -6171,7 +7078,7 @@ tenantSwitcher.addEventListener("change", async () => {
   updateSummaryFromFiles([]);
   scanMeta.textContent = "No scan has been run yet.";
   setStatus(`Switched MSSP customer to ${currentTenant}.`);
-  await loadComplianceKeywordLibrary().catch(() => {});
+  await loadAllComplianceKeywordLibraries().catch(() => {});
   await loadHistory().catch((error) => setStatus(`Tenant switch failed: ${error.message}`));
 });
 
@@ -6198,7 +7105,6 @@ renderReportPreview();
 renderExecutiveExperience();
 renderScanContextPanels();
 renderFindingsWorkspace();
-renderIntegrations();
 if (safeSessionGet("dspm-sidebar-collapsed") === "1") {
   setSidebarCollapsed(true);
 }
@@ -6223,7 +7129,7 @@ async function loadProtectedMetadata() {
   try {
     const data = await api("/api/risk-rules", null, "GET");
     renderRiskRules(data.rules);
-    await loadComplianceKeywordLibrary();
+    await loadAllComplianceKeywordLibraries();
   } catch {
     riskRulesBody.innerHTML = '<div class="empty compact">Risk logic could not be loaded.</div>';
   }
@@ -6258,5 +7164,8 @@ window.addEventListener("storage", (event) => {
       toggle.setAttribute("aria-label", nextLabel);
       toggle.title = nextLabel;
     }
+  }
+  if (event.key === profileAvatarStorageKey()) {
+    renderProfile();
   }
 });

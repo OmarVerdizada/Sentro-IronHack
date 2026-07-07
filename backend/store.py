@@ -5,7 +5,8 @@ import os
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -19,12 +20,17 @@ def db_path() -> Path:
     return DB_PATH
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def generate_registration_code() -> str:
@@ -278,6 +284,305 @@ def read_scan_report(tenant_id: str, scan_id: str | None = None) -> dict | None:
     with _connect() as conn:
         row = conn.execute(query, params).fetchone()
     return json.loads(row["report_json"] or "{}") if row else None
+
+
+def update_finding_workflow(tenant_id: str, scan_id: str, selector: dict, update: dict, actor: str) -> dict | None:
+    allowed_statuses = {
+        "unreviewed",
+        "confirmed",
+        "false_positive",
+        "suppressed",
+        "risk_accepted",
+        "resolved",
+        "reopened",
+    }
+    report = read_scan_report(tenant_id, scan_id)
+    if not report:
+        return None
+
+    file_path = str(selector.get("path") or "")
+    finding_type = str(selector.get("type") or "")
+    fingerprint = str(selector.get("fingerprint") or "")
+    target_file = None
+    target_finding = None
+    for file_obj in report.get("files") or []:
+        if file_path and str(file_obj.get("path") or "") != file_path:
+            continue
+        for finding in file_obj.get("findings") or []:
+            if finding_type and str(finding.get("type") or "") != finding_type:
+                continue
+            fingerprints = [str(item) for item in finding.get("secure_fingerprints") or []]
+            if fingerprint and fingerprint not in fingerprints:
+                continue
+            target_file = file_obj
+            target_finding = finding
+            break
+        if target_finding:
+            break
+    if target_finding is None:
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    status = str(update.get("review_status") or update.get("status") or "").strip().lower()
+    if status:
+        if status not in allowed_statuses:
+            raise ValueError("Unsupported finding workflow status")
+        target_finding["review_status"] = status
+    if "exception_status" in update:
+        target_finding["exception_status"] = str(update.get("exception_status") or "").strip() or target_finding.get("exception_status", "not_required")
+    if "exception_reason" in update:
+        target_finding["exception_reason"] = str(update.get("exception_reason") or "").strip()
+    if "owner" in update:
+        target_finding["owner"] = str(update.get("owner") or "").strip()
+    if "due_date" in update:
+        target_finding["due_date"] = str(update.get("due_date") or "").strip()
+    if "sla" in update:
+        target_finding["sla"] = str(update.get("sla") or "").strip()
+    if status == "suppressed":
+        target_finding["display_state"] = "suppressed"
+    elif status == "reopened":
+        target_finding["display_state"] = "primary"
+    event = {
+        "timestamp": now,
+        "actor": actor,
+        "action": str(update.get("action") or status or "update"),
+        "status": target_finding.get("review_status", "unreviewed"),
+        "comment": str(update.get("comment") or "").strip(),
+    }
+    target_finding.setdefault("status_history", []).append(event)
+    target_finding["updated_at"] = now
+    save_scan_history(tenant_id, report)
+    audit(
+        tenant_id,
+        actor,
+        "finding.workflow_updated",
+        {
+            "scan_id": scan_id,
+            "path": target_file.get("path") if target_file else file_path,
+            "type": target_finding.get("type"),
+            "status": target_finding.get("review_status"),
+        },
+    )
+    return target_finding
+
+
+FINDING_LIFECYCLE_STATUSES = {
+    "NEW",
+    "OPEN",
+    "UNDER_REVIEW",
+    "CONFIRMED",
+    "ASSIGNED",
+    "IN_PROGRESS",
+    "PENDING_VALIDATION",
+    "RESOLVED",
+    "REOPENED",
+    "FALSE_POSITIVE",
+    "SUPPRESSED",
+    "RISK_ACCEPTED",
+}
+
+
+def list_findings(tenant_id: str, status: str = "", limit: int = 200) -> list[dict]:
+    wanted_status = str(status or "").strip().upper()
+    findings: dict[str, dict] = {}
+    for item in reversed(read_scan_history(tenant_id, limit=1000)):
+        report = read_scan_report(tenant_id, item.get("scan_id"))
+        if not report:
+            continue
+        for row in _iter_report_findings(report):
+            finding = row["finding"]
+            finding_id = str(finding.get("finding_id") or "")
+            if not finding_id or finding_id in findings:
+                continue
+            current_status = _finding_status(finding)
+            if wanted_status and current_status != wanted_status:
+                continue
+            findings[finding_id] = _finding_response(row)
+            if len(findings) >= max(1, min(int(limit or 200), 1000)):
+                return list(findings.values())
+    return list(findings.values())
+
+
+def get_finding(tenant_id: str, finding_id: str) -> dict | None:
+    row = _find_finding_row(tenant_id, finding_id)
+    return _finding_response(row) if row else None
+
+
+def get_finding_history(tenant_id: str, finding_id: str) -> list[dict] | None:
+    row = _find_finding_row(tenant_id, finding_id)
+    if not row:
+        return None
+    finding = row["finding"]
+    return finding.get("status_history") or finding.get("history") or []
+
+
+def get_finding_occurrences(tenant_id: str, finding_id: str) -> list[dict] | None:
+    row = _find_finding_row(tenant_id, finding_id)
+    if not row:
+        return None
+    return row["finding"].get("occurrences") or []
+
+
+def update_finding_lifecycle(tenant_id: str, finding_id: str, action: str, payload: dict, actor: str) -> dict | None:
+    row = _find_finding_row(tenant_id, finding_id)
+    if not row:
+        return None
+    report = row["report"]
+    finding = row["finding"]
+    status = _status_for_action(action, payload)
+    _validate_lifecycle_payload(status, payload)
+
+    now = datetime.now(timezone.utc).isoformat()
+    previous_status = _finding_status(finding)
+    if status:
+        finding["status"] = status
+        finding["review_status"] = status.lower()
+    if action == "assign":
+        finding["owner"] = str(payload.get("owner") or "").strip()
+        finding["assignee"] = finding["owner"]
+    if action == "comment":
+        comment = _comment_payload(payload, actor, now)
+        finding.setdefault("comments", []).append(comment)
+    if action == "risk-acceptance":
+        finding["risk_acceptance"] = {
+            "business_justification": str(payload.get("business_justification") or "").strip(),
+            "approver": str(payload.get("approver") or "").strip(),
+            "expiration_date": str(payload.get("expiration_date") or "").strip(),
+            "compensating_controls": list(payload.get("compensating_controls") or []),
+            "affected_assets": list(payload.get("affected_assets") or []),
+            "accepted_volume": int(payload.get("accepted_volume") or 0),
+            "review_date": str(payload.get("review_date") or "").strip(),
+        }
+    if action == "suppress":
+        finding["suppression"] = {
+            "reason": str(payload.get("reason") or payload.get("comment") or "").strip(),
+            "expiration_date": str(payload.get("expiration_date") or "").strip(),
+            "actor": actor,
+            "created_at": now,
+        }
+        finding["display_state"] = "suppressed"
+    if action == "reopen":
+        finding["display_state"] = "primary"
+        finding["resolution"] = ""
+    if action == "resolve":
+        finding["resolution"] = str(payload.get("resolution") or payload.get("comment") or "Resolved").strip()
+        finding["resolved_at"] = now
+    if action == "validate":
+        finding["validated_at"] = now
+        finding["validator"] = actor
+    if payload.get("sla_due"):
+        finding["sla_due"] = str(payload.get("sla_due")).strip()
+    if payload.get("comment") and action != "comment":
+        finding.setdefault("comments", []).append(_comment_payload(payload, actor, now))
+
+    event = {
+        "timestamp": now,
+        "actor": actor,
+        "action": action,
+        "previous_status": previous_status,
+        "status": _finding_status(finding),
+        "comment": str(payload.get("comment") or "").strip(),
+    }
+    finding.setdefault("status_history", []).append(event)
+    finding["updated_at"] = now
+    save_scan_history(tenant_id, report)
+    audit(tenant_id, actor, f"finding.{action}", {"finding_id": finding_id, "scan_id": row["scan_id"], "status": _finding_status(finding)})
+    return _finding_response(row)
+
+
+def _iter_report_findings(report: dict):
+    scan_id = str(report.get("scan_id") or "")
+    for file_obj in report.get("files") or []:
+        for finding in file_obj.get("findings") or []:
+            yield {"scan_id": scan_id, "report": report, "file": file_obj, "finding": finding}
+
+
+def _find_finding_row(tenant_id: str, finding_id: str) -> dict | None:
+    target = str(finding_id or "")
+    for item in reversed(read_scan_history(tenant_id, limit=1000)):
+        report = read_scan_report(tenant_id, item.get("scan_id"))
+        if not report:
+            continue
+        for row in _iter_report_findings(report):
+            if str(row["finding"].get("finding_id") or "") == target:
+                return row
+    return None
+
+
+def _finding_response(row: dict) -> dict:
+    finding = row["finding"]
+    file_obj = row["file"]
+    response = dict(finding)
+    response["scan_id"] = row["scan_id"]
+    response["file"] = {
+        "name": file_obj.get("name") or file_obj.get("path") or "",
+        "path": file_obj.get("path") or "",
+        "source": file_obj.get("source") or "",
+    }
+    response["status"] = _finding_status(finding)
+    return response
+
+
+def _finding_status(finding: dict) -> str:
+    status = str(finding.get("status") or finding.get("review_status") or "NEW").strip().upper()
+    if status == "UNREVIEWED":
+        return "NEW"
+    return status if status in FINDING_LIFECYCLE_STATUSES else "OPEN"
+
+
+def _status_for_action(action: str, payload: dict) -> str:
+    action = str(action or "").strip().lower()
+    if action == "status":
+        return str(payload.get("status") or "").strip().upper()
+    return {
+        "assign": "ASSIGNED",
+        "comment": "",
+        "suppress": "SUPPRESSED",
+        "false-positive": "FALSE_POSITIVE",
+        "risk-acceptance": "RISK_ACCEPTED",
+        "resolve": "RESOLVED",
+        "reopen": "REOPENED",
+        "validate": "CONFIRMED",
+    }.get(action, "")
+
+
+def _validate_lifecycle_payload(status: str, payload: dict) -> None:
+    if status and status not in FINDING_LIFECYCLE_STATUSES:
+        raise ValueError("Unsupported finding lifecycle status")
+    if status == "ASSIGNED" and not str(payload.get("owner") or "").strip():
+        raise ValueError("Assignment requires owner")
+    if status == "RISK_ACCEPTED":
+        required = ["business_justification", "approver", "expiration_date", "compensating_controls", "affected_assets", "accepted_volume", "review_date"]
+        missing = [field for field in required if not payload.get(field)]
+        if missing:
+            raise ValueError(f"Risk acceptance missing required fields: {', '.join(missing)}")
+        expiration = _parse_date(str(payload.get("expiration_date")))
+        review = _parse_date(str(payload.get("review_date")))
+        if expiration is None or expiration <= datetime.now(timezone.utc):
+            raise ValueError("Risk acceptance expiration date must be in the future")
+        if review is None or review > expiration:
+            raise ValueError("Risk acceptance review date must be valid and on/before expiration")
+        if int(payload.get("accepted_volume") or 0) <= 0:
+            raise ValueError("Risk acceptance accepted volume must be positive")
+    if status == "SUPPRESSED" and not str(payload.get("expiration_date") or "").strip():
+        raise ValueError("Suppression requires expiration date; permanent ignore is not allowed")
+
+
+def _parse_date(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(f"{value}T00:00:00+00:00")
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _comment_payload(payload: dict, actor: str, timestamp: str) -> dict:
+    return {"timestamp": timestamp, "actor": actor, "comment": str(payload.get("comment") or "").strip()}
 
 
 def list_tenants() -> list[dict]:

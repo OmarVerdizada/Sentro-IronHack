@@ -33,7 +33,6 @@ The product is designed around an MSSP workflow: scan a customer environment, cl
 - `History`: tenant scan history and posture score.
 - `Tenants`: admin tenant creation, registration-code rotation/copy, full tenant offboarding, and tenant portfolio status.
 - `Security`: user management, role management, password reset, API keys, audit, DLP policy export.
-- `Integrations`: connector and response workflow roadmap.
 - `Risk Logic`: severity ranges, scoring formula, detection signals, customer asset context.
 - `Endpoint Scan`: prepares the management host when needed, verifies target workstation WinRM with the entered local-admin credential, and scans profile paths, one drive, or all fixed drives.
 

@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="/static/styles.css?v=101" />
   </head>
   <body class="login-page">
+    <button type="button" id="auth-theme-toggle" class="theme-toggle auth-floating-theme-toggle" aria-label="Switch to dark mode" title="Switch theme">
+      <span class="theme-icon" aria-hidden="true">&#9790;</span>
+    </button>
     <section class="login-screen standalone">
       <div class="login-visual">
         <div class="logo-lockup large">
@@ -68,6 +71,7 @@
         <a class="auth-link" href="/login">Already have an account? Sign in</a>
       </form>
     </section>
+    <script src="/static/auth-theme.js?v=2"></script>
     <script src="/static/register.js?v=92"></script>
   </body>
 </html>

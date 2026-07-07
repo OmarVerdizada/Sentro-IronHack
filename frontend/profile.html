@@ -11,7 +11,7 @@
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <link rel="stylesheet" href="/static/styles.css?v=101" />
+    <link rel="stylesheet" href="/static/styles.css?v=141" />
   </head>
   <body class="profile-page">
     <main class="profile-shell">
@@ -72,6 +72,28 @@
           </aside>
 
           <section class="profile-settings-stack">
+            <section class="profile-form profile-section-card avatar-settings-card" aria-label="Profile photo">
+              <div>
+                <h2>Profile photo</h2>
+                <p>Upload a square-friendly image, crop the visible area, and apply it to your account avatar.</p>
+              </div>
+              <div class="avatar-settings-grid">
+                <div class="avatar-preview-wrap">
+                  <div id="profile-avatar-preview" class="profile-avatar avatar-preview-large">U</div>
+                  <div>
+                    <strong>Avatar preview</strong>
+                    <span>PNG, JPG, or WebP. Max 2 MB.</span>
+                  </div>
+                </div>
+                <div class="avatar-actions">
+                  <input id="avatar-file-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" />
+                  <button type="button" id="choose-avatar-btn" class="secondary-btn">Choose image</button>
+                  <button type="button" id="remove-avatar-btn" class="secondary-btn danger">Remove photo</button>
+                </div>
+              </div>
+              <p id="avatar-help" class="avatar-help">Minimum 160x160 px. Maximum 4096x4096 px.</p>
+            </section>
+
             <form id="profile-form" class="profile-form profile-section-card">
               <div>
                 <h2>Personal details</h2>
@@ -112,6 +134,29 @@
       </section>
     </main>
 
-    <script src="/static/profile.js?v=92"></script>
+    <div id="avatar-crop-modal" class="avatar-crop-modal hidden" role="dialog" aria-modal="true" aria-labelledby="avatar-crop-title">
+      <div class="avatar-crop-panel">
+        <div class="avatar-crop-header">
+          <div>
+            <p class="eyebrow">Profile photo</p>
+            <h2 id="avatar-crop-title">Crop avatar</h2>
+          </div>
+          <button type="button" id="avatar-crop-close" class="secondary-btn">Close</button>
+        </div>
+        <div class="avatar-crop-stage-wrap">
+          <canvas id="avatar-crop-canvas" width="320" height="320" aria-label="Avatar crop preview"></canvas>
+        </div>
+        <label class="avatar-zoom-control">
+          Zoom
+          <input id="avatar-zoom" type="range" min="1" max="3" step="0.01" value="1" />
+        </label>
+        <div class="avatar-crop-actions">
+          <button type="button" id="avatar-apply-btn">Apply photo</button>
+          <button type="button" id="avatar-crop-cancel" class="secondary-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/static/profile.js?v=94"></script>
   </body>
 </html>

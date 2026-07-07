@@ -7,4 +7,5 @@ __pycache__/
 node_modules/
 data/
 enterprise_test_data/
+enterprise_test_data_repro/
 report.json

@@ -241,7 +241,7 @@ RISK_RULE_DESCRIPTIONS = [
         "score": "+35",
         "reason": "Payment card numbers, cardholder data, payment exports, and processor tokens are regulated and should not live on broad shares.",
         "dlp_action": "Block external transfer, notify PCI owner, validate storage justification, and create a PCI remediation ticket.",
-        "findings": ["credit_card", "payment_card_context", "stripe_key"],
+        "findings": ["credit_card", "payment_card_context", "stripe_key", "pci_chd_pan", "pci_chd_cardholder_name", "pci_chd_expiration_date", "pci_chd_service_code", "pci_chd_masked_pan", "pci_chd_truncated_pan", "pci_tokenized_pan", "pci_hashed_pan", "pci_encrypted_pan", "pci_sad_track_data", "pci_sad_cvv", "pci_sad_pin", "pci_sad_pin_block"],
         "keywords": ["card number", "pan", "cvv", "cardholder", "payment export", "sk_live_"],
         "control": "Pair card-number detection with Luhn/context checks and payment-domain keywords to reduce false positives.",
     },
@@ -415,11 +415,34 @@ class RiskAssessment:
     reasons: list[str] = field(default_factory=list)
     dlp_recommendations: list[str] = field(default_factory=list)
     remediation: dict = field(default_factory=dict)
+    data_sensitivity_score: int = 0
+    compliance_impact_score: int = 0
+    exposure_score: int = 0
+    access_risk_score: int = 0
+    retention_score: int = 0
+    operational_priority_score: int = 0
+    compliance_severity: str = "LOW"
+    operational_priority: str = "LOW"
+    detection_confidence: str = "LOW"
 
     def to_dict(self) -> dict:
         return {
             "score": self.score,
             "level": self.level,
+            "data_sensitivity_score": self.data_sensitivity_score,
+            "compliance_impact_score": self.compliance_impact_score,
+            "exposure_score": self.exposure_score,
+            "access_risk_score": self.access_risk_score,
+            "retention_score": self.retention_score,
+            "operational_priority_score": self.operational_priority_score,
+            "compliance_severity": self.compliance_severity,
+            "operational_priority": self.operational_priority,
+            "detection_confidence": self.detection_confidence,
+            "final_display": {
+                "compliance_severity": self.compliance_severity.title(),
+                "operational_priority": self.operational_priority.title(),
+                "detection_confidence": self.detection_confidence.title(),
+            },
             "reasons": self.reasons,
             "dlp_recommendations": self.dlp_recommendations,
             "remediation": self.remediation,
@@ -430,18 +453,27 @@ def calculate_risk(file_obj: dict, findings: list[dict] | None = None, acl_asses
     findings = findings or []
     acl_assessment = acl_assessment or {}
 
-    score = 0
+    data_sensitivity_score = 0
+    compliance_impact_score = 0
+    exposure_score = 0
+    retention_score = _retention_score(file_obj, findings)
     reasons: list[str] = []
     recommendations: list[str] = []
 
     for finding in findings:
         finding_level = str(finding.get("risk", "LOW")).upper()
-        finding_type = finding.get("type", "sensitive_data")
-        score += FINDING_WEIGHTS.get(finding_level, 5)
+        finding_weight = FINDING_WEIGHTS.get(finding_level, 5)
+        count = int(finding.get("occurrence_count") or finding.get("count") or 1)
+        count_boost = min(max(count - 1, 0) * 2, 15)
+        data_sensitivity_score += finding_weight + count_boost
         if finding_level == "CRITICAL":
-            score = max(score, 90)
+            data_sensitivity_score = max(data_sensitivity_score, 90)
         elif finding_level == "HIGH":
-            score = max(score, 70)
+            data_sensitivity_score = max(data_sensitivity_score, 70)
+        compliance_impact_score = max(
+            compliance_impact_score,
+            _finding_compliance_impact_score(finding, finding_level),
+        )
         reasons.append(_finding_reason(finding))
         recommendations.extend(_finding_recommendations(finding, finding_level))
 
@@ -450,58 +482,73 @@ def calculate_risk(file_obj: dict, findings: list[dict] | None = None, acl_asses
     size = int(file_obj.get("size") or 0)
 
     if any(keyword in path for keyword in FILENAME_KEYWORDS):
-        score += 15
+        exposure_score += 15
         reasons.append("Sensitive keyword found in file path or name")
         recommendations.append("Add filename/path condition to DLP policy")
 
     extension_score = EXTENSION_RISK.get(extension, 0)
     if extension_score:
-        score += extension_score
+        exposure_score += extension_score
         reasons.append(f"High-value extension for data leakage review: {extension}")
 
     if 0 < size < 256 and findings:
-        score += 10
+        exposure_score += 10
         reasons.append("Small sensitive file may contain credentials or exported secrets")
 
-    permission_score = int(acl_assessment.get("score", 0) or 0)
-    if permission_score:
-        score += permission_score
+    access_risk_score = _clamp_score(int(acl_assessment.get("score", 0) or 0))
+    if access_risk_score:
         reasons.extend(acl_assessment.get("issues", []))
         recommendations.append("Review AD group membership and share permissions")
 
-    protection_status = str(file_obj.get("content_status") or file_obj.get("scan_error") or file_obj.get("protection_type") or "").lower()
-    protected_content = bool(file_obj.get("protected")) or any(
-        marker in protection_status
-        for marker in ("protected", "password", "encrypted", "locked", "unreadable", "unsupported_archive", "bad_archive")
-    )
-    if protected_content:
-        score = max(score, 70)
+    if _is_protected_content(file_obj):
+        exposure_score = max(exposure_score, 70)
         reasons.append("File is encrypted, password-protected, or could not be inspected")
         recommendations.append("Request owner attestation, password escrow, or a decrypted inspection copy")
 
     if file_obj.get("source") == "smb":
-        score += 5
+        exposure_score += 5
         reasons.append("Data is exposed through an SMB share")
 
-    score = min(score, 100)
-    level = get_level(score)
+    data_sensitivity_score = _clamp_score(data_sensitivity_score)
+    compliance_impact_score = _clamp_score(compliance_impact_score)
+    exposure_score = _clamp_score(exposure_score)
+    retention_score = _clamp_score(retention_score)
+    operational_priority_score = _operational_priority_score(
+        data_sensitivity_score=data_sensitivity_score,
+        compliance_impact_score=compliance_impact_score,
+        exposure_score=exposure_score,
+        access_risk_score=access_risk_score,
+        retention_score=retention_score,
+    )
+    level = get_level(operational_priority_score)
+    compliance_severity = get_level(compliance_impact_score)
+    detection_confidence = _detection_confidence_label(findings)
 
     override = _match_asset_override(file_obj)
     if override:
         level = override["level"]
-        score = _score_for_level(level)
+        operational_priority_score = _score_for_level(level)
         reasons.insert(0, f"MSSP asset override: {override['reason']}")
         recommendations.insert(0, "Validate this customer-specific asset classification with the data owner")
 
-    if not recommendations and score > 0:
+    if not recommendations and operational_priority_score > 0:
         recommendations.append("Monitor this file class and validate business ownership")
 
     return RiskAssessment(
-        score=score,
+        score=operational_priority_score,
         level=level,
         reasons=_dedupe(reasons) or ["No sensitive signal detected"],
         dlp_recommendations=_dedupe(recommendations),
-        remediation=_build_remediation(level, score, file_obj, findings, acl_assessment),
+        remediation=_build_remediation(level, operational_priority_score, file_obj, findings, acl_assessment),
+        data_sensitivity_score=data_sensitivity_score,
+        compliance_impact_score=compliance_impact_score,
+        exposure_score=exposure_score,
+        access_risk_score=access_risk_score,
+        retention_score=retention_score,
+        operational_priority_score=operational_priority_score,
+        compliance_severity=compliance_severity,
+        operational_priority=level,
+        detection_confidence=detection_confidence,
     )
 
 
@@ -522,6 +569,133 @@ def _score_for_level(level: str) -> int:
         "MEDIUM": 55,
         "LOW": 20,
     }.get(level, 20)
+
+
+def _clamp_score(score: int | float) -> int:
+    return max(0, min(100, int(round(score))))
+
+
+def _finding_compliance_impact_score(finding: dict, finding_level: str) -> int:
+    framework = str(finding.get("framework") or "").lower()
+    category = str(finding.get("category") or "").lower().replace("-", "_").replace(" ", "_")
+    finding_type = str(finding.get("type") or "").lower()
+    has_mapping = bool(finding.get("requirement_mappings") or finding.get("gdpr_article_mappings"))
+    is_compliance = framework in {"gdpr", "pci", "pci_dss", "pci-dss"} or has_mapping
+    is_compliance = is_compliance or category.startswith(("pci_", "gdpr_"))
+    if not is_compliance:
+        return 0
+
+    score = FINDING_WEIGHTS.get(finding_level, 5)
+    if finding_level == "CRITICAL":
+        score = max(score, 90)
+    elif finding_level == "HIGH":
+        score = max(score, 70)
+
+    if _truthy(finding.get("compliance_violation")):
+        score = max(score, 90)
+    if _truthy(finding.get("special_category")) or _truthy(finding.get("article_10_data")):
+        score = max(score, 80)
+    if _truthy(finding.get("retention_expired")):
+        score = max(score, 75)
+    if finding.get("cross_border_transfer") and not finding.get("transfer_mechanism"):
+        score = max(score, 75)
+    if "sad" in category or "sensitive_authentication_data" in category or "cvv" in finding_type:
+        score = max(score, 95)
+    if finding_type == "pci_pan_reconstruction_risk":
+        score = max(score, 95)
+    if finding.get("control_verified") is False:
+        score = max(score, 80)
+    return _clamp_score(score)
+
+
+def _retention_score(file_obj: dict, findings: list[dict]) -> int:
+    score = 0
+    path = str(file_obj.get("path") or file_obj.get("name") or "").lower()
+    if any(term in path for term in ("retention", "expired", "legal hold", "legal_hold", "archive", "backup")):
+        score = max(score, 35)
+    if _truthy(file_obj.get("retention_expired")):
+        score = max(score, 90)
+    for finding in findings:
+        if _truthy(finding.get("retention_expired")):
+            score = max(score, 90)
+        elif finding.get("retention_period") or finding.get("retention_status"):
+            score = max(score, 45)
+    return score
+
+
+def _operational_priority_score(
+    *,
+    data_sensitivity_score: int,
+    compliance_impact_score: int,
+    exposure_score: int,
+    access_risk_score: int,
+    retention_score: int,
+) -> int:
+    weighted = (
+        data_sensitivity_score * 0.35
+        + compliance_impact_score * 0.25
+        + exposure_score * 0.15
+        + access_risk_score * 0.15
+        + retention_score * 0.10
+    )
+    component_floor = max(
+        min(data_sensitivity_score, 80),
+        min(compliance_impact_score, 75),
+        exposure_score,
+        access_risk_score,
+        retention_score,
+    )
+    return _clamp_score(max(weighted, component_floor))
+
+
+def _detection_confidence_label(findings: list[dict]) -> str:
+    scores = [_extract_confidence_score(finding) for finding in findings]
+    scores = [score for score in scores if score is not None]
+    if not scores:
+        return "LOW" if not findings else "MEDIUM"
+    score = max(scores)
+    if score >= 85:
+        return "HIGH"
+    if score >= 60:
+        return "MEDIUM"
+    return "LOW"
+
+
+def _extract_confidence_score(finding: dict) -> int | None:
+    value = finding.get("detection_confidence")
+    if value is None:
+        value = finding.get("confidence")
+    if value is None:
+        value = finding.get("mapping_confidence")
+    if isinstance(value, (int, float)):
+        return _clamp_score(value)
+    normalized = str(value or "").strip().lower()
+    if normalized in {"high", "confirmed", "verified"}:
+        return 90
+    if normalized in {"medium", "review", "needs_review", "probable"}:
+        return 70
+    if normalized in {"low", "context", "context_only", "possible"}:
+        return 40
+    return None
+
+
+def _is_protected_content(file_obj: dict) -> bool:
+    protection_status = str(
+        file_obj.get("content_status")
+        or file_obj.get("scan_error")
+        or file_obj.get("protection_type")
+        or ""
+    ).lower()
+    return bool(file_obj.get("protected")) or any(
+        marker in protection_status
+        for marker in ("protected", "password", "encrypted", "locked", "unreadable", "unsupported_archive", "bad_archive")
+    )
+
+
+def _truthy(value: object) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "confirmed", "expired"}
+    return bool(value)
 
 
 def _match_asset_override(file_obj: dict) -> dict | None:
@@ -746,6 +920,19 @@ def _finding_recommendations(finding: dict | str, finding_level: str) -> list[st
         "saml_private_key": ["Rotate SAML signing material and validate IdP/SP trust configuration.", "Restrict federation metadata and signing keys to identity administrators."],
         "mfa_recovery_context": ["Invalidate recovery codes and force regeneration for the affected account or app.", "Block MFA recovery artifacts outside identity-admin vaults."],
         "credit_card": ["Apply PCI label, block external transfer, and notify the payment data owner.", "Validate whether storage is approved under PCI scope and retention policy."],
+        "pci_chd_pan": ["Apply PCI label, block external transfer, and notify the payment data owner.", "Validate approved storage need, retention, PAN unreadability, and PCI DSS scope impact."],
+        "pci_chd_cardholder_name": ["Treat name-on-card as CHD when linked to PAN and route review to the payment data owner.", "Separate cardholder identity metadata from PAN-bearing records where possible and remove name + PAN combinations from logs, exports, tickets, and analytics events."],
+        "pci_chd_expiration_date": ["Treat card expiry as CHD when linked to PAN and route review to the payment data owner.", "Remove expiry from logs, analytics payloads, support exports, and unnecessary PAN-bearing records; use tokenized payment references where possible."],
+        "pci_chd_service_code": ["Treat service code as CHD when linked to PAN and route review to the payment data owner.", "Validate that service-code fields do not retain full track data and remove service code from debug or processor logs unless business need is documented."],
+        "pci_sad_track_data": ["Treat full track data as prohibited SAD retention by default and notify the PCI/payment owner immediately.", "Stop persisting raw track payloads and securely delete retained copies across primary storage, logs, queues, backups, and exports."],
+        "pci_sad_cvv": ["Treat retained CVV/CVC/CID as prohibited SAD storage and notify the PCI/payment owner immediately.", "Purge CVV from databases, logs, backups, CRM/support tools, analytics, messages, and recordings; add pre-storage and pre-log field filters."],
+        "pci_sad_pin": ["Treat retained payment-card PIN as prohibited SAD storage and notify the PCI/payment owner immediately.", "Remove PIN persistence from applications, logs, queues, diagnostics, support artifacts, and recordings; use approved PIN-entry and HSM workflows."],
+        "pci_sad_pin_block": ["Treat retained PIN block as Critical SAD requiring PCI PIN specialist review.", "Validate approved issuing/PIN-processing lifecycle, remove unauthorized retention, and rotate affected keys if co-located key material is possible."],
+        "pci_chd_masked_pan": ["Validate that this is display-only masked PAN and not reconstructable from nearby fragments.", "Confirm that full PAN is not present elsewhere in the same export, log, or backup set."],
+        "pci_chd_truncated_pan": ["Validate truncation is applied at rest and cannot be unmasked by the same system or user.", "Confirm that combined fragments do not reconstruct more PAN digits than policy allows."],
+        "pci_tokenized_pan": ["Validate tokenization design, reversibility, vault access, and whether the scanned location remains in PCI scope.", "Separate token vault credentials and detokenization access from broad file access."],
+        "pci_hashed_pan": ["Validate keyed cryptographic hashing evidence, especially for PAN unreadability controls.", "Confirm raw PAN, keys, salts, or detokenization material are not co-located with the hash export."],
+        "pci_encrypted_pan": ["Validate encryption strength, key management, and key separation for the scanned location.", "Restrict access to ciphertext and ensure decryption material is not available in the same trust boundary."],
         "iban": ["Apply regulated financial-data label and restrict sharing to finance owners.", "Review business justification and retention for bank-account exports."],
         "swift_bic": ["Route to treasury or finance owner for access review.", "Restrict bank identifier files to approved finance groups."],
         "routing_account": ["Apply financial-data controls and validate whether account data should remain on this share.", "Require finance owner attestation for continued storage."],
@@ -812,6 +999,13 @@ def _dynamic_finding_recommendations(finding: dict, finding_level: str) -> list[
         "medical": [f"Apply a health/privacy label for {label} and block external sharing until the privacy owner reviews it.", "Validate storage location, access scope, and retention requirements."],
         "financial": [f"Apply a financial-data label for {label} and restrict sharing to finance owners.", "Review business justification and retention for this financial export."],
         "financial_records": [f"Apply a financial-data label for {label} and restrict sharing to finance owners.", "Review business justification and retention for this financial export."],
+        "pci_scope_context": [f"Use {label} as PCI scope context for triage, not as confirmed CHD/SAD.", "Confirm whether structural PAN, CHD, or SAD evidence exists before creating remediation work."],
+        "pci_cardholder_data": [f"Apply PCI DSS CHD handling for {label} and restrict access to payment owners.", "Validate PAN unreadability, retention, and downstream copies before approving continued storage."],
+        "pci_sensitive_authentication_data": [f"Treat {label} as PCI SAD and remove retained copies unless a documented issuer/service-provider exception applies.", "Block movement and validate whether PAN, track, CVV, PIN, or PIN block data is co-located."],
+        "pci_payment_secret": [f"Treat {label} as a PCI payment secret and route review to payment security.", "Rotate active keys and separate payment credentials from broad file access."],
+        "pci_payment": [f"Use {label} as PCI scope context for triage, not as confirmed CHD/SAD.", "Confirm whether structural PAN, CHD, or SAD evidence exists before creating remediation work."],
+        "cardholder_data": [f"Apply PCI DSS CHD handling for {label} and restrict access to payment owners.", "Validate PAN unreadability, retention, and downstream copies before approving continued storage."],
+        "sensitive_authentication_data": [f"Treat {label} as PCI SAD and remove retained copies unless a documented exception applies.", "Block movement and validate whether PAN, track, CVV, PIN, or PIN block data is co-located."],
         "credentials": [f"Validate whether {label} is active credential material, then rotate and move it to a managed secret store if confirmed.", "Block movement of this custom credential marker outside approved vault-backed workflows."],
         "credentials_secrets": [f"Validate whether {label} is active credential material, then rotate and move it to a managed secret store if confirmed.", "Block movement of this custom credential marker outside approved vault-backed workflows."],
         "legal": [f"Apply legal/confidential handling for {label} and route owner review to legal operations.", "Restrict access to contract owners and need-to-know reviewers."],

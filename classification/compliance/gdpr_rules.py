@@ -228,7 +228,9 @@ def detect_fin(content: str, _: dict) -> list[str]:
     matches = []
     for match in FIN_RE.finditer(content):
         value = match.group(0).upper()
-        if any(char.isalpha() for char in value) and any(char.isdigit() for char in value) and has_keyword_context(content, match.start(), GOVERNMENT_ID_KEYWORDS, window=80):
+        has_alpha = any(char.isalpha() for char in value)
+        has_digit = any(char.isdigit() for char in value)
+        if has_alpha and (has_digit or value.isalpha()) and has_keyword_context(content, match.start(), GOVERNMENT_ID_KEYWORDS, window=80):
             matches.append(value)
     return matches
 
@@ -1451,7 +1453,7 @@ GDPR_RULES: tuple[GDPRRule, ...] = (
         finding_type="gdpr_health_medical_record",
         label="Health, diagnosis, or medical record",
         tier="Restricted",
-        category="phi",
+        category="health_data",
         risk="HIGH",
         description="GDPR special-category health data, diagnosis, medical record, lab, prescription, claim, or clinical context detected",
         keywords=HEALTH_MEDICAL_KEYWORDS,
@@ -1461,7 +1463,7 @@ GDPR_RULES: tuple[GDPRRule, ...] = (
         finding_type="gdpr_mental_health_substance_use",
         label="Mental health or substance-use data",
         tier="Restricted",
-        category="phi",
+        category="health_data",
         risk="HIGH",
         description="GDPR special-category mental health, psychiatric, therapy, self-harm, substance-use, addiction, or treatment context detected",
         keywords=MENTAL_HEALTH_KEYWORDS,
@@ -1471,7 +1473,7 @@ GDPR_RULES: tuple[GDPRRule, ...] = (
         finding_type="gdpr_disability_status",
         label="Disability status or accessibility need",
         tier="Restricted",
-        category="phi",
+        category="health_data",
         risk="HIGH",
         description="GDPR special-category disability status, impairment, accommodation, assistive device, or accessibility support context detected",
         keywords=DISABILITY_STATUS_KEYWORDS,
@@ -1571,7 +1573,7 @@ GDPR_RULES: tuple[GDPRRule, ...] = (
         finding_type="gdpr_payment_card_data",
         label="Payment card data, PAN, CVV, expiry, or track data",
         tier="Restricted",
-        category="pci_payment",
+        category="financial_records",
         risk="HIGH",
         description="Payment card, PAN, masked card, expiry, CVV/CVC, card token, track, EMV, vault, or card transaction context detected",
         keywords=PAYMENT_CARD_KEYWORDS,
