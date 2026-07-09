@@ -3,8 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DSPM Command Center</title>
-    <link rel="stylesheet" href="/static/styles.css?v=142" />
+    <title>SENTRO — DSPM Command Center</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css?v=143" />
   </head>
   <body class="auth-locked">
     <div class="app-shell">
@@ -18,79 +24,101 @@
             </svg>
           </span>
           <div class="brand-copy">
-            <h1>DSPM</h1>
-            <p>Enterprise data posture</p>
+            <h1>SENTRO</h1>
           </div>
-          <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Collapse navigation" aria-expanded="true" title="Collapse navigation">
-            <span aria-hidden="true"></span>
-          </button>
         </div>
 
         <nav class="side-nav" aria-label="Product navigation">
           <div class="nav-group-label">Command</div>
-          <button type="button" class="tab active" data-tab="overview" data-nav-icon="DB" aria-current="page">
+          <button type="button" class="tab active" data-tab="overview" aria-current="page" title="Posture, inventory, latest scan">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 15h8v6H3z"/></svg>
             <span>Dashboard</span>
-            <small>Posture, inventory, latest scan</small>
           </button>
-          <button type="button" class="tab" data-tab="risk" data-nav-icon="RM">
+          <button type="button" class="tab" data-tab="risk" title="Risk score, SLA, owners">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v5c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-3z"/><path d="m9 12 2 2 4-4"/></svg>
             <span>Remediation Center</span>
-            <small>Risk score, SLA, owners</small>
           </button>
 
           <div class="nav-group-label">Discover</div>
-          <button type="button" class="tab" data-tab="file-servers" data-nav-icon="FS">
+          <button type="button" class="tab" data-tab="file-servers" title="SMB, local data, archive scope">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/><path d="M7 7h.01M7 17h.01"/></svg>
             <span>File Server Scan</span>
-            <small>SMB, local data, archive scope</small>
           </button>
-          <button type="button" class="tab" data-tab="endpoint" data-nav-icon="EP">
+          <button type="button" class="tab" data-tab="endpoint" title="WinRM workstation discovery">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4z"/><path d="M2 19h20"/></svg>
             <span>Endpoint Scan</span>
-            <small>WinRM workstation discovery</small>
           </button>
 
           <div class="nav-group-label">Analyze</div>
-          <button type="button" class="tab" data-tab="findings" data-nav-icon="FN">
+          <button type="button" class="tab" data-tab="findings" title="Secrets, PII, regulated data">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4M11 8v3M11 14h.01"/></svg>
             <span>Findings</span>
-            <small>Secrets, PII, regulated data</small>
           </button>
-          <button type="button" class="tab" data-tab="reports" data-nav-icon="RP">
+          <button type="button" class="tab" data-tab="reports" title="CSV, Word, PDF evidence">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 13h6M9 17h6"/></svg>
             <span>Reports</span>
-            <small>CSV, Word, PDF evidence</small>
           </button>
-          <button type="button" class="tab" data-tab="history" data-nav-icon="HS">
+          <button type="button" class="tab" data-tab="history" title="Trend and scan audit">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <span>History</span>
-            <small>Trend and scan audit</small>
           </button>
 
           <div class="nav-group-label">Operate</div>
-          <button type="button" class="tab" data-tab="security" data-nav-icon="SO">
+          <button type="button" class="tab" data-tab="security" title="Users, API keys, DLP export">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>Security Ops</span>
-            <small>Users, API keys, DLP export</small>
           </button>
-          <button type="button" class="tab" data-tab="admin" data-nav-icon="AD">
+          <button type="button" class="tab" data-tab="admin" title="Tenant portfolio">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5M16.5 8.5a3 3 0 1 1 1.5 5.2M17 15c2.7.4 4 2.2 4 5"/></svg>
             <span>MSSP Admin</span>
-            <small>Tenant portfolio</small>
           </button>
-          <button type="button" class="tab" data-tab="settings" data-nav-icon="AR">
+          <button type="button" class="tab" data-tab="settings" title="Crown-jewel scoring">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M16 3.5v5M4 12h4M12 12h8M8 9.5v5M4 18h12M16 15.5v5M20 18h0"/></svg>
             <span>Asset Rules</span>
-            <small>Crown-jewel scoring</small>
           </button>
-          <button type="button" class="tab" data-tab="logic" data-nav-icon="LG">
+          <button type="button" class="tab" data-tab="logic" title="Scoring model">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/><rect x="10.5" y="10.5" width="3" height="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
             <span>Risk Logic</span>
-            <small>Scoring model</small>
           </button>
         </nav>
       </aside>
 
       <main>
         <section class="topbar">
-          <div class="topbar-title">
-            <p class="eyebrow">DSPM operations</p>
-            <h2>DSPM Command Center</h2>
-            <span>Discovery, exposure triage, remediation, and evidence reporting.</span>
+          <div class="topbar-left">
+            <button type="button" id="sidebar-toggle" class="sidebar-toggle tb-icon-btn" aria-label="Toggle navigation" aria-expanded="true" title="Collapse navigation">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <button type="button" id="fx-search" class="tb-search" aria-label="Search or type a command">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <span>Search or type command...</span>
+              <kbd>&#8984;K</kbd>
+            </button>
           </div>
           <div class="topbar-actions">
-            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode" title="Switch theme">
+            <div class="tb-newscan" id="fx-newscan">
+              <button type="button" id="fx-newscan-btn" class="tb-primary" aria-haspopup="true" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                New Scan
+              </button>
+              <div class="tb-newscan-menu" role="menu">
+                <button type="button" role="menuitem" data-tab-jump="file-servers">
+                  <b>Start file scan</b><small>SMB or local dataset</small>
+                </button>
+                <button type="button" role="menuitem" data-tab-jump="endpoint">
+                  <b>Start endpoint scan</b><small>WinRM workstation</small>
+                </button>
+                <button type="button" role="menuitem" data-tab-jump="reports">
+                  <b>Open reports</b><small>CSV, Word, PDF evidence</small>
+                </button>
+              </div>
+            </div>
+            <button type="button" id="theme-toggle" class="theme-toggle tb-icon-btn" aria-label="Switch to dark mode" title="Switch theme">
               <span class="theme-icon" aria-hidden="true">&#9790;</span>
+            </button>
+            <button type="button" class="tb-icon-btn tb-bell" data-tab-jump="findings" aria-label="View findings and alerts" title="Findings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+              <i class="tb-dot" aria-hidden="true"></i>
             </button>
             <div class="health" id="health">API checking...</div>
             <select id="tenant-switcher" class="tenant-switcher" title="Switch MSSP customer">
