@@ -97,6 +97,9 @@ from scripts.report import generate_report
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
+# Production build of the SENTRO landing page (frontend-landing). When it
+# exists, the landing is served at "/" and "/login" from this same port.
+LANDING_DIST = BASE_DIR / "frontend-landing" / "dist"
 vault = CredentialVault()
 PROTECTED_USERS = {"admin"}
 DEFAULT_CORS_ORIGINS = [
@@ -104,6 +107,9 @@ DEFAULT_CORS_ORIGINS = [
     "http://localhost:8000",
     "http://127.0.0.1:3000",
     "http://localhost:3000",
+    # SENTRO landing page dev server (its /login posts to /api/auth/login).
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
 ]
 CORS_ORIGINS = [
     origin.strip()
@@ -143,6 +149,8 @@ app.add_middleware(
 )
 
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+if (LANDING_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=LANDING_DIST / "assets"), name="landing-assets")
 
 
 @app.middleware("http")
@@ -154,8 +162,10 @@ async def secure_response_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-        "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; "
+        "font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     )
     if request.url.scheme == "https" or IS_PRODUCTION:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -479,11 +489,17 @@ class DemoDataRequest(BaseModel):
 
 @app.get("/")
 def login_root() -> FileResponse:
+    landing = LANDING_DIST / "index.html"
+    if landing.is_file():
+        return FileResponse(landing)
     return FileResponse(FRONTEND_DIR / "login.html")
 
 
 @app.get("/login")
 def login_page() -> FileResponse:
+    landing = LANDING_DIST / "index.html"
+    if landing.is_file():
+        return FileResponse(landing)
     return FileResponse(FRONTEND_DIR / "login.html")
 
 

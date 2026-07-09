@@ -1164,6 +1164,10 @@
     </div>
     <div id="toast-host" class="toast-host" aria-live="polite"></div>
 
+    <!-- SSO handoff from the SENTRO landing page — must load before app.js -->
+    <script src="/static/sso-handoff.js?v=1"></script>
     <script src="/static/app.js?v=136"></script>
+    <!-- SENTRO Mission Control effects: cursor, spotlight, Ctrl/Cmd+K palette -->
+    <script src="/static/sentro-fx.js?v=3" defer></script>
   </body>
 </html>
