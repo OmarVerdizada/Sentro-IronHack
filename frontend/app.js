@@ -129,6 +129,16 @@ const detailDrawerEyebrow = detailDrawer.querySelector("#detail-drawer-eyebrow")
 const detailDrawerTitle = detailDrawer.querySelector("#detail-drawer-title");
 const detailDrawerMeta = detailDrawer.querySelector("#detail-drawer-meta");
 const detailDrawerBody = detailDrawer.querySelector("#detail-drawer-body");
+const copilotForm = document.querySelector("#copilot-form");
+const copilotInput = document.querySelector("#copilot-input");
+const copilotSendBtn = document.querySelector("#copilot-send-btn");
+const copilotMessages = document.querySelector("#copilot-messages");
+const copilotEmpty = document.querySelector("#copilot-empty");
+const copilotMeta = document.querySelector("#copilot-meta");
+const copilotLauncher = document.querySelector("#copilot-launcher");
+const copilotPopup = document.querySelector("#copilot-popup");
+const copilotCloseBtn = document.querySelector("#copilot-close-btn");
+const copilotExpandBtn = document.querySelector("#copilot-expand-btn");
 
 const DEFAULT_ASSETS = [
   { pattern: "password", level: "CRITICAL", reason: "Credential files are crown-jewel assets" },
@@ -361,6 +371,7 @@ let latestDashboard = null;
 let latestHashComparison = null;
 let tenantPortfolio = [];
 let latestRiskRules = [];
+let copilotConversationId = safeSessionGet("dspm-copilot-conversation-id") || "";
 let lastRenderedFileKeys = new Set();
 let hasRenderedScanRows = false;
 let renderedRowsLimit = 200;
@@ -396,6 +407,143 @@ async function api(path, payload, method = "POST") {
   }
 
   return response.json();
+}
+
+function renderCopilotMessage(role, content, metadata = {}) {
+  if (!copilotMessages) {
+    return;
+  }
+  copilotEmpty?.classList.add("hidden");
+  const message = document.createElement("div");
+  message.className = `copilot-message ${role}`;
+  const body = document.createElement("div");
+  body.className = "copilot-message-body";
+  body.textContent = content;
+  message.appendChild(body);
+  if (role === "assistant" && metadata.messageId) {
+    message.dataset.messageId = metadata.messageId;
+    const feedback = document.createElement("div");
+    feedback.className = "copilot-feedback";
+    feedback.innerHTML = `
+      <button type="button" data-copilot-rating="up" title="Helpful" aria-label="Helpful response">👍</button>
+      <button type="button" data-copilot-rating="down" title="Not helpful" aria-label="Not helpful response">👎</button>
+      <span class="copilot-feedback-status" aria-live="polite"></span>
+    `;
+    feedback.querySelectorAll("button").forEach((button) => {
+      button.addEventListener("click", () => sendCopilotFeedback(button, metadata));
+    });
+    message.appendChild(feedback);
+  }
+  copilotMessages.appendChild(message);
+  copilotMessages.scrollTop = copilotMessages.scrollHeight;
+}
+
+async function sendCopilotFeedback(button, metadata) {
+  const feedback = button.closest(".copilot-feedback");
+  const status = feedback?.querySelector(".copilot-feedback-status");
+  const rating = button.dataset.copilotRating;
+  feedback?.querySelectorAll("button").forEach((item) => {
+    item.disabled = true;
+  });
+  if (status) status.textContent = "Saving...";
+  try {
+    await api("/api/v1/copilot/feedback", {
+      message_id: metadata.messageId,
+      conversation_id: metadata.conversationId || copilotConversationId,
+      rating,
+      task_type: metadata.taskType || "",
+    });
+    if (status) status.textContent = "Thanks for feedback.";
+  } catch {
+    if (status) status.textContent = "Feedback was not saved.";
+  }
+}
+
+function resetCopilotMessages() {
+  if (!copilotMessages) {
+    return;
+  }
+  copilotMessages.querySelectorAll(".copilot-message").forEach((message) => message.remove());
+  copilotEmpty?.classList.remove("hidden");
+  copilotMeta.textContent = "";
+}
+
+function updateCopilotSendState() {
+  if (!copilotSendBtn || !copilotInput) {
+    return;
+  }
+  copilotSendBtn.disabled = !copilotInput.value.trim();
+}
+
+function openCopilotPopup() {
+  copilotPopup?.classList.remove("hidden");
+  copilotLauncher?.setAttribute("aria-expanded", "true");
+  window.setTimeout(() => copilotInput?.focus(), 50);
+}
+
+function closeCopilotPopup() {
+  copilotPopup?.classList.add("hidden");
+  copilotPopup?.classList.remove("fullscreen");
+  copilotLauncher?.setAttribute("aria-expanded", "false");
+  if (copilotExpandBtn) {
+    copilotExpandBtn.title = "Expand";
+    copilotExpandBtn.setAttribute("aria-label", "Expand Copilot");
+  }
+}
+
+function toggleCopilotFullscreen() {
+  if (!copilotPopup) {
+    return;
+  }
+  const isFullscreen = copilotPopup.classList.toggle("fullscreen");
+  if (copilotExpandBtn) {
+    copilotExpandBtn.title = isFullscreen ? "Exit fullscreen" : "Expand";
+    copilotExpandBtn.setAttribute("aria-label", isFullscreen ? "Exit Copilot fullscreen" : "Expand Copilot");
+  }
+  copilotInput?.focus();
+}
+
+async function sendCopilotQuestion(event) {
+  event.preventDefault();
+  const message = (copilotInput?.value || "").trim();
+  if (!message) {
+    return;
+  }
+  requireAuth();
+  renderCopilotMessage("user", message);
+  copilotInput.value = "";
+  updateCopilotSendState();
+  copilotSendBtn.disabled = true;
+  copilotMeta.textContent = "Thinking...";
+  try {
+    const payload = { message };
+    if (copilotConversationId) {
+      payload.conversation_id = copilotConversationId;
+    }
+    if (latestReport?.scan_id) {
+      payload.scan_id = latestReport.scan_id;
+    }
+    const data = await api("/api/v1/copilot/chat", payload);
+    copilotConversationId = data.conversation_id || copilotConversationId;
+    safeSessionSet("dspm-copilot-conversation-id", copilotConversationId);
+    if (data.error) {
+      renderCopilotMessage("assistant error", data.error.message || "Copilot failed.");
+      copilotMeta.textContent = data.error.code || "Copilot error";
+      return;
+    }
+    renderCopilotMessage("assistant", data.answer || "I cannot answer this from available DSPM data.", {
+      messageId: data.message_id,
+      conversationId: data.conversation_id,
+      taskType: data.task_type || data.intent,
+    });
+    copilotMeta.textContent = "";
+  } catch (error) {
+    renderCopilotMessage("assistant error", `Copilot unavailable: ${error.message}`);
+    copilotMeta.textContent = "Copilot request failed.";
+  } finally {
+    updateCopilotSendState();
+    copilotInput?.focus();
+  }
 }
 
 async function readErrorMessage(response) {
@@ -449,6 +597,8 @@ function readPayload() {
     inspect_archives: Boolean(data.get("inspect_archives")),
     async_scan: Boolean(data.get("async_scan")),
     asset_overrides: assetRules,
+    compliance_enabled: Boolean(document.querySelector("#compliance-enabled")?.checked),
+    compliance_frameworks: readSelectedComplianceFrameworks("file-server"),
   };
 }
 
@@ -764,6 +914,8 @@ function readEndpointPayload() {
     system_filter_enabled: selectedExtensions.includes("__system__"),
     save_report: true,
     asset_overrides: assetRules,
+    compliance_enabled: Boolean(document.querySelector("#endpoint-compliance-enabled")?.checked),
+    compliance_frameworks: readSelectedComplianceFrameworks("endpoint"),
   };
 }
 
@@ -1350,6 +1502,7 @@ function applyScanReport(report, scanKind = "file-server") {
   hasRenderedScanRows = true;
   renderRows(latestFiles);
   scanMeta.textContent = buildScanMetaText(report, scanKind);
+  renderCompliancePanel();
 }
 
 function buildScanMetaText(report = latestReport, scanKind = latestScanKind) {
@@ -1860,6 +2013,7 @@ function hydrateNavigation() {
     endpoint: "EP",
     findings: "FN",
     exposure: "EX",
+    compliance: "CF",
     reports: "RP",
     history: "HS",
     security: "SO",
@@ -1896,6 +2050,10 @@ function switchTab(tabName) {
     ],
     { duration: 180, easing: "ease-out" }
   );
+
+  if (resolvedTab === "compliance") {
+    loadComplianceSection().catch(() => {});
+  }
 
   if (requestedTab === "inventory") {
     document.querySelector("#inventory-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -5323,6 +5481,9 @@ document.addEventListener("click", (event) => {
 tenantSwitcher.addEventListener("change", async () => {
   currentTenant = tenantSwitcher.value || "default";
   safeSessionSet("dspm-tenant-id", currentTenant);
+  copilotConversationId = "";
+  safeSessionSet("dspm-copilot-conversation-id", "");
+  resetCopilotMessages();
   latestFiles = [];
   fileSearchIndex = new WeakMap();
   latestReport = null;
@@ -5343,6 +5504,27 @@ tenantSwitcher.addEventListener("change", async () => {
   await loadHistory().catch((error) => setStatus(`Tenant switch failed: ${error.message}`));
 });
 
+if (copilotForm) {
+  copilotForm.addEventListener("submit", (event) => {
+    sendCopilotQuestion(event).catch((error) => {
+      renderCopilotMessage("assistant error", `Copilot failed: ${error.message}`);
+      copilotMeta.textContent = "Copilot request failed.";
+      updateCopilotSendState();
+    });
+  });
+}
+copilotInput?.addEventListener("input", updateCopilotSendState);
+copilotInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    copilotForm?.requestSubmit();
+  }
+});
+copilotLauncher?.addEventListener("click", openCopilotPopup);
+copilotCloseBtn?.addEventListener("click", closeCopilotPopup);
+copilotExpandBtn?.addEventListener("click", toggleCopilotFullscreen);
+updateCopilotSendState();
+
 msspPortfolio.addEventListener("click", async (event) => {
   const card = event.target.closest("[data-tenant-jump]");
   if (!card) {
@@ -5352,6 +5534,205 @@ msspPortfolio.addEventListener("click", async (event) => {
   tenantSwitcher.dispatchEvent(new Event("change"));
 });
 
+/* ===== Compliance frameworks (GDPR / PCI DSS / NIST SP 800-60) ===== */
+const COMPLIANCE_FRAMEWORKS = [
+  { id: "gdpr", name: "GDPR", desc: "Personal data: identifiers, health, biometric, HR and customer records." },
+  { id: "pci_dss", name: "PCI DSS", desc: "Cardholder data: PAN, expiry, service code, track data, CVV and PIN." },
+  { id: "nist_sp800_60_enterprise", name: "NIST SP 800-60", desc: "Information types with CIA impact, PII and CUI-aware handling." },
+];
+let complianceSectionLoaded = false;
+
+function readSelectedComplianceFrameworks(scope) {
+  return [...document.querySelectorAll(`[data-compliance-frameworks="${scope}"] input[type='checkbox']:checked`)].map((input) => input.value);
+}
+
+function renderComplianceSelectors() {
+  document.querySelectorAll("[data-compliance-frameworks]").forEach((host) => {
+    const scope = host.dataset.complianceFrameworks;
+    host.innerHTML = COMPLIANCE_FRAMEWORKS.map((framework) => `
+      <label class="compliance-framework-card">
+        <input type="checkbox" value="${escapeHtml(framework.id)}" />
+        <span class="compliance-framework-copy">
+          <strong>${escapeHtml(framework.name)}</strong>
+          <small>${escapeHtml(framework.desc)}</small>
+        </span>
+      </label>
+    `).join("");
+    const toggle = document.querySelector(scope === "endpoint" ? "#endpoint-compliance-enabled" : "#compliance-enabled");
+    const refresh = () => {
+      const enabled = Boolean(toggle?.checked);
+      host.classList.toggle("disabled", !enabled);
+      host.querySelectorAll("input[type='checkbox']").forEach((input) => {
+        input.disabled = !enabled;
+        if (!enabled) input.checked = false;
+      });
+    };
+    toggle?.addEventListener("change", refresh);
+    host.addEventListener("change", () => {
+      if (readSelectedComplianceFrameworks(scope).length && toggle && !toggle.checked) {
+        toggle.checked = true;
+      }
+      refresh();
+    });
+    refresh();
+  });
+}
+
+function complianceFrameworkLabel(id = "") {
+  return COMPLIANCE_FRAMEWORKS.find((framework) => framework.id === id)?.name || String(id || "").toUpperCase();
+}
+
+function renderCompliancePanel() {
+  const summaryHost = document.querySelector("#compliance-summary-panel");
+  if (!summaryHost) return;
+  const summary = latestReport?.compliance_summary;
+
+  const setKpi = (selector, value) => {
+    const el = document.querySelector(selector);
+    if (el) el.textContent = String(value ?? 0);
+  };
+  setKpi("#compliance-kpi-total", summary?.total_compliance_findings || 0);
+  setKpi("#compliance-kpi-files", summary?.affected_file_count || 0);
+  setKpi("#compliance-kpi-critical", summary?.critical || 0);
+  setKpi("#compliance-kpi-values", summary?.unique_sensitive_value_count || 0);
+  const frameworksFoot = document.querySelector("#compliance-kpi-frameworks");
+  if (frameworksFoot) {
+    const names = (summary?.selected_frameworks || []).map(complianceFrameworkLabel);
+    frameworksFoot.textContent = names.length ? names.join(" · ") : "No frameworks selected yet";
+  }
+
+  if (!summary?.enabled) {
+    summaryHost.classList.add("empty", "compact");
+    summaryHost.innerHTML = "Run a scan with compliance frameworks enabled to populate GDPR, PCI DSS, and NIST results.";
+    renderComplianceFrameworkCards(null);
+    return;
+  }
+
+  summaryHost.classList.remove("empty", "compact");
+  const severityRow = ["critical", "high", "medium", "low"]
+    .map((level) => `<span class="compliance-chip ${level}">${summary[level] || 0} ${level}</span>`)
+    .join("");
+  const categories = (summary.top_violated_categories || []).slice(0, 6)
+    .map((item) => `<li><span>${escapeHtml(item.category || "")}</span><strong>${item.count || 0}</strong></li>`)
+    .join("");
+  const riskyFiles = (summary.top_risky_files || []).slice(0, 5)
+    .map((item) => `
+      <li>
+        <span class="compliance-file" title="${escapeHtml(item.path || "")}">${escapeHtml(item.file || item.path || "")}</span>
+        <span class="compliance-file-meta">${(item.frameworks || []).map((name) => `<em class="compliance-badge">${escapeHtml(name)}</em>`).join("")}<strong>${item.score || 0}</strong></span>
+      </li>
+    `)
+    .join("");
+  summaryHost.innerHTML = `
+    <div class="compliance-severity-row">${severityRow}</div>
+    ${categories ? `<h5>Top violated categories</h5><ul class="compliance-list">${categories}</ul>` : ""}
+    ${riskyFiles ? `<h5>Highest-risk files</h5><ul class="compliance-list compliance-files">${riskyFiles}</ul>` : ""}
+  `;
+  renderComplianceFrameworkCards(summary);
+}
+
+function renderComplianceFrameworkCards(summary) {
+  const host = document.querySelector("#compliance-framework-cards");
+  if (!host) return;
+  const selected = new Set(summary?.selected_frameworks || []);
+  host.innerHTML = COMPLIANCE_FRAMEWORKS.map((framework) => `
+    <div class="compliance-coverage-card ${selected.has(framework.id) ? "active" : ""}">
+      <div class="compliance-coverage-head">
+        <strong>${escapeHtml(framework.name)}</strong>
+        <span class="compliance-coverage-state">${selected.has(framework.id) ? "In latest scan" : "Not selected"}</span>
+      </div>
+      <p>${escapeHtml(framework.desc)}</p>
+    </div>
+  `).join("");
+}
+
+async function loadComplianceSection() {
+  renderCompliancePanel();
+  if (complianceSectionLoaded || !accessToken) return;
+  complianceSectionLoaded = true;
+  await Promise.allSettled([loadNistCatalogStatus(), loadComplianceKeywordLibrary()]);
+}
+
+async function loadNistCatalogStatus() {
+  const host = document.querySelector("#compliance-nist-status");
+  if (!host) return;
+  try {
+    const status = await api("/api/nist/catalog/status", undefined, "GET");
+    host.classList.remove("empty", "compact");
+    host.innerHTML = `
+      <ul class="compliance-list compliance-nist-meta">
+        <li><span>Status</span><strong class="${status.degraded_mode ? "warn" : "ok"}">${escapeHtml(status.catalog_status || "unknown")}${status.degraded_mode ? " (degraded)" : ""}</strong></li>
+        <li><span>Source</span><strong>${escapeHtml(status.catalog_source || "built-in")}</strong></li>
+        <li><span>Version</span><strong>${escapeHtml(status.catalog_version || "-")}</strong></li>
+        <li><span>Detection rules</span><strong>${status.rule_count || 0}</strong></li>
+        <li><span>Categories</span><strong>${status.category_count || 0}</strong></li>
+      </ul>
+      <p class="subtext">Import, activation, and rollback of custom catalogs are available through the /api/nist/catalog endpoints (admin role).</p>
+    `;
+  } catch (error) {
+    host.classList.add("empty", "compact");
+    host.textContent = `NIST catalog status unavailable: ${error.message}`;
+  }
+}
+
+async function loadComplianceKeywordLibrary(framework = document.querySelector("#compliance-library-framework")?.value || "gdpr") {
+  const host = document.querySelector("#compliance-keyword-library");
+  if (!host) return;
+  host.classList.add("empty", "compact");
+  host.textContent = "Loading keyword groups...";
+  try {
+    const data = await api(`/api/compliance-keywords?framework=${encodeURIComponent(framework)}`, undefined, "GET");
+    const groups = data.groups || [];
+    if (!groups.length) {
+      host.textContent = "No keyword groups found for this framework.";
+      return;
+    }
+    host.classList.remove("empty", "compact");
+    const rows = groups.slice(0, 60).map((group) => `
+      <tr>
+        <td title="${escapeHtml(group.type || "")}">${escapeHtml(group.label || group.type || "")}</td>
+        <td>${escapeHtml(group.category || "")}</td>
+        <td>${escapeHtml(group.source || "built-in")}</td>
+        <td class="num">${(group.terms || []).length}</td>
+      </tr>
+    `).join("");
+    host.innerHTML = `
+      <div class="compliance-library-summary">${groups.length} keyword groups</div>
+      <div class="compliance-table-wrap">
+        <table class="compliance-table">
+          <thead><tr><th>Finding</th><th>Category</th><th>Source</th><th class="num">Terms</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  } catch (error) {
+    host.textContent = `Keyword library unavailable: ${error.message}`;
+  }
+}
+
+async function exportComplianceKeywords(format) {
+  const framework = document.querySelector("#compliance-library-framework")?.value || "gdpr";
+  try {
+    requireAuth();
+    const response = await fetch(`/api/compliance-keywords/export?framework=${encodeURIComponent(framework)}&format=${encodeURIComponent(format)}`, {
+      headers: authHeaders(),
+    });
+    if (!response.ok) throw new Error(await readErrorMessage(response));
+    const content = await response.text();
+    const type = format === "csv" ? "text/csv" : "application/json";
+    downloadFile(`${framework}_keywords.${format}`, content, type);
+    showToast("Export ready", `${complianceFrameworkLabel(framework)} keyword library exported as ${format.toUpperCase()}.`, "success");
+  } catch (error) {
+    showToast("Export failed", error.message, "danger");
+  }
+}
+
+document.querySelector("#compliance-library-framework")?.addEventListener("change", (event) => {
+  loadComplianceKeywordLibrary(event.target.value).catch(() => {});
+});
+document.querySelector("#compliance-library-export-csv")?.addEventListener("click", () => exportComplianceKeywords("csv"));
+document.querySelector("#compliance-library-export-json")?.addEventListener("click", () => exportComplianceKeywords("json"));
+
 hydrateNavigation();
 applyTheme(safeStorageGet("dspm-theme") || "light");
 setAuthState(Boolean(accessToken));
@@ -5359,6 +5740,8 @@ renderExtensionFilter(allowedExtensionsList, extensionSearch);
 renderExtensionFilter(endpointAllowedExtensionsList, endpointExtensionSearch);
 initSimpleExtensionPolicies();
 applyDefaultSimpleExtensionPolicies();
+renderComplianceSelectors();
+renderComplianceFrameworkCards(null);
 renderProfile();
 renderAssetRules();
 renderReportPreview();
@@ -5412,6 +5795,9 @@ document.addEventListener("keydown", (event) => {
   document.querySelector(".profile-menu")?.classList.remove("open");
   profileToggle?.setAttribute("aria-expanded", "false");
   document.querySelector("#detail-drawer")?.classList.add("hidden");
+  if (copilotPopup && !copilotPopup.classList.contains("hidden")) {
+    closeCopilotPopup();
+  }
 });
 
 window.addEventListener("storage", (event) => {

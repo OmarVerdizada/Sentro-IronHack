@@ -16,6 +16,7 @@ from uuid import uuid4
 from collectors.binary_extractor import BINARY_TEXT_EXTENSIONS
 from collectors.file_scanner import (
     CONTENT_EXTENSIONS,
+    DEFAULT_TEXT_SCAN_MAX_BYTES,
     TEXT_EXTENSIONS,
     archive_protection_metadata,
     content_status_for_extension,
@@ -317,7 +318,7 @@ class WinRMEndpointConfig:
     paths: list[str] = field(default_factory=lambda: ["desktop", "documents", "downloads"])
     max_depth: int = 12
     read_content: bool = True
-    max_read_bytes: int = 1024 * 256
+    max_read_bytes: int = DEFAULT_TEXT_SCAN_MAX_BYTES
     use_ssl: bool = False
     port: int | None = None
     allowed_extensions: list[str] | None = None
@@ -496,6 +497,10 @@ class WinRMEndpointScanner:
                     "attributes": item.get("attributes", ""),
                     "sha256": item.get("sha256", ""),
                     "file_hash": item.get("sha256", ""),
+                    "scan_completeness": item.get("scan_completeness", "UNKNOWN"),
+                    "bytes_scanned": int(item.get("bytes_scanned") or 0),
+                    "total_bytes": int(item.get("total_bytes") or item.get("size") or 0),
+                    "truncated": bool(item.get("truncated", False)),
                 }
             )
         if filtered_wrong_profile:
@@ -707,6 +712,9 @@ def _scan_script(
     $scanArchiveEntries = {inspect_archives_value}
     $maxRecords = 5000
     $maxArchiveEntriesPerFile = 200
+    $maxArchiveEntryBytes = 26214400
+    $maxArchiveTotalBytes = 209715200
+    $maxArchiveCompressionRatio = 100
     $records = New-Object System.Collections.Generic.List[object]
     $extensionHistogram = @{{}}
     $diagnostics = [ordered]@{{
@@ -1268,9 +1276,16 @@ def _scan_script(
       if ($entries.Count -gt $maxArchiveEntriesPerFile) {{
         $diagnostics.archive_entries_skipped += ($entries.Count - $maxArchiveEntriesPerFile)
       }}
+      $inflatedTotal = 0
       foreach ($entry in @($entries | Select-Object -First $maxArchiveEntriesPerFile)) {{
         if ($records.Count -ge $maxRecords) {{ return }}
         if ([string]::IsNullOrWhiteSpace($entry.Name)) {{ continue }}
+        $inflatedTotal += [int64]$entry.Length
+        $compressedLength = [Math]::Max(1, [int64]$entry.CompressedLength)
+        if ($entry.Length -gt $maxArchiveEntryBytes -or $compressedLength -gt $maxArchiveEntryBytes -or $inflatedTotal -gt $maxArchiveTotalBytes -or (($entry.Length / $compressedLength) -gt $maxArchiveCompressionRatio)) {{
+          $diagnostics.archive_entries_skipped += 1
+          continue
+        }}
         $entryPath = "${{archivePath}}::$($entry.FullName)"
         $entryExtension = Get-DspmExtensionFromName $entry.FullName
         Add-DspmExtensionStat $entryExtension
@@ -1278,7 +1293,7 @@ def _scan_script(
         if ($includeEntry) {{
           $diagnostics.archive_entries += 1
           $diagnostics.matched_files += 1
-          $entryContent = ""
+          $entryContent = if ({read_content_value}) {{ Read-ZipEntryText $entry $entryExtension $maxArchiveEntryBytes }} else {{ "" }}
           Add-DspmRecord ([PSCustomObject]@{{
             path = $entryPath
             name = $entry.Name
@@ -1293,6 +1308,10 @@ def _scan_script(
             principals = @()
             permissions = @()
             content = $entryContent
+            scan_completeness = if ($entryContent -or $entry.Length -eq 0) {{ "FULL" }} else {{ "NONE" }}
+            bytes_scanned = if ($entryContent) {{ [Math]::Min([int64]$entry.Length, [int64]$maxArchiveEntryBytes) }} else {{ 0 }}
+            total_bytes = $entry.Length
+            truncated = $entry.Length -gt $maxArchiveEntryBytes
           }}) | Out-Null
         }}
         if ($entryExtension -eq ".zip") {{
@@ -1377,6 +1396,10 @@ def _scan_script(
         principals = if ($acl) {{ @($acl.Access | ForEach-Object {{ $_.IdentityReference.Value }}) }} else {{ @() }}
         permissions = if ($acl) {{ @($acl.Access | ForEach-Object {{ $_.FileSystemRights.ToString() }}) }} else {{ @() }}
         content = $content
+        scan_completeness = if (($textExtensions -contains $extension) -and $content -and $file.Length -gt {int(max_read_bytes)}) {{ "PARTIAL" }} elseif ($content -or $file.Length -eq 0) {{ "FULL" }} else {{ "NONE" }}
+        bytes_scanned = if ($content) {{ [Math]::Min([int64]$file.Length, [int64]{int(max_read_bytes)}) }} else {{ 0 }}
+        total_bytes = $file.Length
+        truncated = ($content -and ($file.Length -gt {int(max_read_bytes)}))
       }}) | Out-Null
     }}
 

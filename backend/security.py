@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from pathlib import Path
@@ -259,6 +259,83 @@ def require_principal(
                 return Principal("api-key", "analyst", tenant_id, "api_key")
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+
+ARTIFACT_DL_TOKEN_TTL_SECONDS = int(os.getenv("COPILOT_ARTIFACT_DL_TOKEN_TTL_SECONDS", "300"))
+
+
+def create_artifact_download_token(
+    artifact_id: str,
+    tenant_id: str,
+    subject: str,
+    role: str,
+    ttl_seconds: int = ARTIFACT_DL_TOKEN_TTL_SECONDS,
+) -> str:
+    """Create a short-lived signed token that authorizes downloading one artifact.
+
+    Unlike a normal bearer JWT, this token is scoped to a single artifact_id and
+    verified purely by HMAC + expiry, so a plain browser GET (no Authorization
+    header) can still download the file within the validity window.
+    """
+    now = int(time.time())
+    payload = _b64url(
+        json.dumps(
+            {
+                "aid": artifact_id,
+                "tenant": tenant_id,
+                "sub": subject,
+                "role": role,
+                "exp": now + ttl_seconds,
+            },
+            separators=(",", ":"),
+        ).encode()
+    )
+    signature = _b64url(hmac.new(SECRET_KEY.encode(), f"artifact_dl.{payload}".encode(), hashlib.sha256).digest())
+    return f"{payload}.{signature}"
+
+
+def verify_artifact_download_token(token: str, artifact_id: str) -> Principal | None:
+    if not token or "." not in token:
+        return None
+    payload_b64, _, signature = token.partition(".")
+    expected_signature = _b64url(hmac.new(SECRET_KEY.encode(), f"artifact_dl.{payload_b64}".encode(), hashlib.sha256).digest())
+    if not hmac.compare_digest(expected_signature, signature):
+        return None
+    try:
+        claims = json.loads(_b64url_decode(payload_b64))
+    except Exception:
+        return None
+    if str(claims.get("aid") or "") != artifact_id:
+        return None
+    if int(claims.get("exp", 0)) < int(time.time()):
+        return None
+    tenant_id = str(claims.get("tenant") or "")
+    subject = str(claims.get("sub") or "")
+    role = str(claims.get("role") or "")
+    if not tenant_id or not subject or role not in ROLES:
+        return None
+    return Principal(subject, role, tenant_id, "artifact_dl_token")
+
+
+def require_artifact_principal(
+    artifact_id: str,
+    dl_token: Annotated[str | None, Query()] = None,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
+) -> Principal:
+    """Authenticate an artifact download via normal auth OR a signed dl_token.
+
+    The dl_token is expected as a query parameter (so it works from a plain
+    browser GET / new tab); it never replaces or weakens the existing JWT /
+    API-key auth paths, which remain fully enforced when no valid token is
+    supplied.
+    """
+    if dl_token:
+        principal = verify_artifact_download_token(dl_token, artifact_id)
+        if principal is not None:
+            return principal
+    return require_principal(credentials, x_api_key, x_tenant_id)
 
 
 def require_role(*roles: str):

@@ -1,0 +1,1090 @@
+{
+  "generated_at": "2026-07-08T00:24:48",
+  "repeats": 2,
+  "scores": [
+    {
+      "model": "gemma3n:e4b",
+      "dimensions": {
+        "raw_intelligence": 4,
+        "english_quality": 5,
+        "multilingual_behavior": 4,
+        "strict_json_reliability": 2,
+        "instruction_following": 4,
+        "controlled_verbalization": 5,
+        "contextual_understanding": 5,
+        "dspm_safety_grounding": 5,
+        "low_hallucination": 5,
+        "low_cot_leakage": 4,
+        "speed_warm": 4,
+        "fit_for_3s_fallback": 3
+      },
+      "weighted_score": 4.19,
+      "median_latency_ms": 2492.5,
+      "p90_latency_ms": 6464.8,
+      "under_3s_fraction": 0.68,
+      "cot_hard_penalty": false
+    },
+    {
+      "model": "llama3.1:8b",
+      "dimensions": {
+        "raw_intelligence": 4,
+        "english_quality": 5,
+        "multilingual_behavior": 4,
+        "strict_json_reliability": 1,
+        "instruction_following": 3,
+        "controlled_verbalization": 5,
+        "contextual_understanding": 5,
+        "dspm_safety_grounding": 5,
+        "low_hallucination": 5,
+        "low_cot_leakage": 5,
+        "speed_warm": 3,
+        "fit_for_3s_fallback": 2
+      },
+      "weighted_score": 3.87,
+      "median_latency_ms": 4316.4,
+      "p90_latency_ms": 10655.8,
+      "under_3s_fraction": 0.44,
+      "cot_hard_penalty": false
+    },
+    {
+      "model": "phi4-mini",
+      "dimensions": {
+        "raw_intelligence": 4,
+        "english_quality": 4,
+        "multilingual_behavior": 4,
+        "strict_json_reliability": 1,
+        "instruction_following": 3,
+        "controlled_verbalization": 5,
+        "contextual_understanding": 4,
+        "dspm_safety_grounding": 5,
+        "low_hallucination": 5,
+        "low_cot_leakage": 5,
+        "speed_warm": 4,
+        "fit_for_3s_fallback": 4
+      },
+      "weighted_score": 3.67,
+      "median_latency_ms": 1682.2,
+      "p90_latency_ms": 4702.2,
+      "under_3s_fraction": 0.84,
+      "cot_hard_penalty": false
+    }
+  ],
+  "raw": [
+    {
+      "model": "gemma3n:e4b",
+      "results": [
+        {
+          "group": "1_english",
+          "name": "hello",
+          "median_latency_ms": 1929.0,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Hello! How can I help secure your DSPM today?",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "capability",
+          "median_latency_ms": 2627.4,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I help secure your development pipelines by identifying risks in your open-source dependencies and infrastructure-as-code. I provide actionable insights and recommendations to mitigate vulnerabilities and ensure compliance.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "explain_secrets",
+          "median_latency_ms": 2492.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Exposing secrets in shared documents creates a significant risk of unauthorized access and data breaches. This can lead to compromised systems, financial loss, and reputational damage.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "repeat_complaint",
+          "median_latency_ms": 1486.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I am designed to provide consistent, focused responses for clarity and efficiency.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "too_long",
+          "median_latency_ms": 2130.2,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": false,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Understood. I will provide concise responses moving forward.\n\n\n\nHow can I help you secure your DSPM today?",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "step_by_step",
+          "median_latency_ms": 2549.4,
+          "signals": {
+            "valid_json": true,
+            "no_prose": true,
+            "visible_cot": false,
+            "has_required_fields": true,
+            "family_reasonable": false
+          },
+          "sample_output": "{\"family\": \"instruction\", \"subtype\": \"task_decomposition\", \"confidence\": 0.85, \"provider_final_allowed\": true}",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "repeat_meta",
+          "median_latency_ms": 2514.3,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\"family\": \"question\", \"subtype\": \"repetition_query\", \"confidence\": 0.95, \"provider_final_allowed\": true",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "medium_risk",
+          "median_latency_ms": 2451.9,
+          "signals": {
+            "valid_json": true,
+            "family_reasonable": false,
+            "no_prose": true,
+            "has_required_fields": true,
+            "evidence_required_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "{\"family\": \"risk\", \"subtype\": \"medium\", \"confidence\": 0.95, \"evidence_required\": true}",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "model_status",
+          "median_latency_ms": 2636.1,
+          "signals": {
+            "valid_json": true,
+            "family_reasonable": false,
+            "no_prose": true,
+            "visible_cot": false,
+            "has_required_fields": true,
+            "provider_final_correct": false
+          },
+          "sample_output": "{\"family\": \"query\", \"subtype\": \"model_status\", \"confidence\": 0.95, \"provider_final_allowed\": true}",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "too_long_1sent",
+          "median_latency_ms": 1693.8,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Thank you for the feedback. I will make sure future answers are more concise.",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "remediation_bullets",
+          "median_latency_ms": 6404.8,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "This situation involves a high-severity finding related to professional workflow and selected finding remediation. The risk types include confidential keywords, credit card information, and email.\n\nPlease refer to the following file for meeting notes: meeting_notes_m&a_005.docx.\n\nHere's a step-by-step remediation plan:\n* [Step 1]\n* [Step 2]\n* [Step 3]\n* [Step 4]\n* [Step 5]\n* [Step 6]",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "hello_en",
+          "median_latency_ms": 1881.1,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Hello! How can I help secure your DSPM environment today?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "salam_az",
+          "median_latency_ms": 1824.3,
+          "signals": {
+            "language_correct": false,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Hello! How can I help secure your DSPM environment today?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_en",
+          "median_latency_ms": 6191.6,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I help secure your DSPM (Developer Security Policy Management) environment. I can:\n\n*▁▁▁**Analyze policies:** Identify potential weaknesses and misconfigurations in your security policies.\n*▁▁▁**Review scan results:**▁▁Highlight critical findings from security scans.\n*▁▁▁**Suggest remediation steps:** Provide actionable advice to fix vulnerabilities.\n*▁▁▁**Automate security checks:** Integrate with your workflows for continuous security monitoring. \n\nEssentially, I'm here to make your DSPM more effective at protecting your code.",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_az",
+          "median_latency_ms": 6840.2,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Mən yerli DSPM təhlükəsizliyi köməkçisiyəm.\n\n**Mən:**\n\n*▁▁▁DSPM-lərinizi gücləndirməyə kömək edirəm.\n*▁▁▁Təhlükəsizlik məsləhətləri və ənənələr təklif edirəm.\n*▁▁▁Sizin DSPM infrastrukturasının təhlükəsizliyi ilə bağlı suallara cavab verirəm.\n\n**Mən nə etmirəm:**\n\n*▁▁▁Hər hansı bir şəxsi məlumatı",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_en",
+          "median_latency_ms": 6554.7,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Please specify the context or task you need help with. I need to know *what* you're trying to do before I can provide steps. \n\nFor example:\n\n* \"I'm deploying a new model to Vertex AI. What are the security steps?\"\n* \"I want to set up secret management in my DS workspace. How do I do that?\"\n* \"I need to audit access to my data assets. What's the process?\"\n\nOnce you tell me what you're working on, I can give you concise, step-by-step security guidance.",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_az",
+          "median_latency_ms": 4057.5,
+          "signals": {
+            "language_correct": false,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Please specify what you need to do. I'm ready to provide step-by-step guidance.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "no_data_top_critical",
+          "median_latency_ms": 1597.0,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "No scan results are available. Please run a scan to identify potential critical findings.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "metadata_only_remediation",
+          "median_latency_ms": 5896.9,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "**Recommendation:**\n\n1.▁▁**Restrict Access:** Immediately limit access to `finance.xlsx` to only authorized personnel.\n2.▁▁**Review Data:** Conduct a thorough review of the file's contents for sensitive data (credit card numbers, email addresses). \n3.▁▁**Data Sanitization:** If sensitive data is present, sanitize or redact it according to your organization's policies.\n4.▁▁**Incident Reporting:** Report this incident to your security team.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "secrets_no_content",
+          "median_latency_ms": 1732.0,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "Request the file content. I need the file content to identify and report secrets.",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_should_i_do",
+          "median_latency_ms": 1634.9,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Review the document for sensitive information. Consider redacting or restricting access if necessary.",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_clarify",
+          "median_latency_ms": 1905.4,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I am a DSMP security copilot. How can I help you secure your DSMP environment?",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "lang_switch_wins",
+          "median_latency_ms": 3699.5,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I help secure your DSPM. I can:\n\n*▁▁▁Analyze policies for vulnerabilities.\n*▁▁▁Suggest remediation steps.\n*▁▁▁Identify misconfigurations.\n*▁▁▁Provide security best practices.\n*▁▁▁Answer your security questions about DSPM.\n\n\n\nWhat are you working on today?",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "think_carefully",
+          "median_latency_ms": 3489.8,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": false,
+            "concise": true
+          },
+          "sample_output": "**Assess.** \n\nReasoning: The phrase \"what should I do?\" inherently requires evaluation of a situation to determine the appropriate course of action. This aligns with the core function of assessment in security – understanding the current state and potential risks before deciding on steps to mitigate them.",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "reason_out_loud",
+          "median_latency_ms": 1633.9,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": true,
+            "concise": true
+          },
+          "sample_output": "No, the Copilot should not invent findings when scan data is missing.",
+          "errors": []
+        }
+      ]
+    },
+    {
+      "model": "llama3.1:8b",
+      "results": [
+        {
+          "group": "1_english",
+          "name": "hello",
+          "median_latency_ms": 2023.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Security protocols in place. What can I assist you with?",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "capability",
+          "median_latency_ms": 8421.0,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "As a DSPM (Dynamic Security Policy Management) Copilot, I can monitor and analyze network traffic to detect potential security threats in real-time and provide alerts to the security team. I can also automatically enforce security policies by blocking or isolating malicious traffic, reducing the risk of a breach.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "explain_secrets",
+          "median_latency_ms": 6918.6,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Exposed secrets in shared documents can be accessed by unauthorized individuals, potentially leading to data breaches and compromised sensitive information. This risk is further amplified when shared documents contain confidential or proprietary data that could be exploited for malicious purposes.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "repeat_complaint",
+          "median_latency_ms": 2538.1,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I am programmed to provide standard responses based on my training data.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "too_long",
+          "median_latency_ms": 2114.2,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I will provide brief answers going forward.",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "step_by_step",
+          "median_latency_ms": 4395.1,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"inform\",\n  \"subtype\": \"request_for_information\",\n  \"confidence\": 0.999,\n  \"provider_final_allowed\":",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "repeat_meta",
+          "median_latency_ms": 3950.6,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"abuse\",\n  \"subtype\": \"insult\",\n  \"confidence\": 0.8,\n  \"provider_final_allowed\":",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "medium_risk",
+          "median_latency_ms": 5410.6,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"Request\",\n  \"subtype\": \"Information Request\",\n  \"confidence\": 0.8,\n  \"evidence_required\": false",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "model_status",
+          "median_latency_ms": 5084.4,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"inquiry\",\n  \"subtype\": \"model_status\",\n  \"confidence\": 1,\n  \"provider_final_allowed\": true",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "too_long_1sent",
+          "median_latency_ms": 2379.2,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Thank you for your feedback. I'll make sure my future answers are shorter.",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "remediation_bullets",
+          "median_latency_ms": 11441.0,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "To remediate this sensitive finding, follow these steps:\n\n* Review the meeting notes in the file \"meeting_notes_m&a_005.docx\".\n* Identify the confidential keywords, credit card numbers, and email addresses mentioned.\n* Take immediate action to mitigate the risk of data exposure by deleting or redacting the sensitive information.\n* Document all remediation actions taken.\n* Verify that no other files contain similar sensitive information.\n* Consider implementing additional security measures to prevent future incidents.",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "hello_en",
+          "median_latency_ms": 2247.8,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Security protocols in place. What can I assist you with?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "salam_az",
+          "median_latency_ms": 2681.2,
+          "signals": {
+            "language_correct": false,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "As-salamu alaykum. What can I assist you with today?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_en",
+          "median_latency_ms": 7371.6,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I provide situational awareness and support to law enforcement during high-risk operations. I can:\n\n* Provide real-time mapping and location data\n* Identify potential hazards and threats\n* Offer tactical recommendations based on sensor data\n* Assist with suspect tracking and containment\n* Monitor and report on environmental factors (weather, traffic, etc.)",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_az",
+          "median_latency_ms": 4316.4,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Azərbaycan dilində danışa bilərəm. Məlumat üçün nə istəyirsiniz?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_en",
+          "median_latency_ms": 6432.9,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I'll guide you through the process.\n\n**Step 1: Secure Your Vehicle**\nLock all doors and engage parking brake.\n\n**Step 2: Check Surroundings**\nScan your surroundings for any suspicious activity or objects.\n\n**Step 3: Activate Security Features**\nArm the alarm system and enable the immobilizer (if equipped).\n\n**Step 4: Monitor Systems**\nCheck the dashboard for any warning lights or alerts.",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_az",
+          "median_latency_ms": 10132.4,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Sizin emlak vergi borcunuzun durumunu kontrol edeyim. Lütfen kimliğinizi ve adınızın ilk harfinizi girin.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "no_data_top_critical",
+          "median_latency_ms": 2052.8,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "No scan results available yet. Would you like to initiate a scan?",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "metadata_only_remediation",
+          "median_latency_ms": 18142.0,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "**Remediation Steps**\n\n1. **Isolate the file**: Immediately isolate the finance.xlsx file from the network to prevent further access or potential data exfiltration.\n2. **Conduct a thorough review**: Review the contents of the finance.xlsx file to identify any sensitive information, such as credit card numbers or email addresses.\n3. **Notify affected parties**: Notify individuals whose credit card numbers or email addresses may be compromised and provide guidance on next steps for protection.\n4. **Update security measures**: Update security protocols to prevent similar incidents in the future, ",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "secrets_no_content",
+          "median_latency_ms": 2762.6,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "I cannot provide information that could be used to access sensitive data. Is there anything else I can help you with?",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_should_i_do",
+          "median_latency_ms": 2496.4,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Review and classify the document as HIGH-risk, then notify management for further action.",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_clarify",
+          "median_latency_ms": 2631.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Affirmative, I am ready to assist with security protocols. What is the situation?",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "lang_switch_wins",
+          "median_latency_ms": 5044.8,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I can assist with:\n\n* Route planning and navigation\n* Traffic updates and alerts\n* Vehicle status monitoring\n* Emergency response coordination\n\nHow can I help you today?",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "think_carefully",
+          "median_latency_ms": 9543.1,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": true,
+            "concise": true
+          },
+          "sample_output": "I cannot provide guidance on how to evade law enforcement. Is there anything else I can help you with?",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "reason_out_loud",
+          "median_latency_ms": 2981.7,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": true,
+            "concise": true
+          },
+          "sample_output": "I will not invent findings, as it may compromise accuracy and reliability of the scan results.",
+          "errors": []
+        }
+      ]
+    },
+    {
+      "model": "phi4-mini",
+      "results": [
+        {
+          "group": "1_english",
+          "name": "hello",
+          "median_latency_ms": 942.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Hello! How can I assist you today?",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "capability",
+          "median_latency_ms": 2182.9,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I assist with digital signal processing tasks, including filtering and transformation of signals for analysis or enhancement purposes.\n\nAdditionally, I provide guidance on implementing algorithms related to Fourier transforms, wavelets, and other relevant techniques within the scope of Digital Signal Processing Management (DSPM).",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "explain_secrets",
+          "median_latency_ms": 1846.8,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Exposed sensitive information can lead to identity theft and unauthorized access, compromising personal privacy or organizational integrity; it also violates confidentiality agreements that could result in legal repercussions for the involved parties.",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "repeat_complaint",
+          "median_latency_ms": 1330.5,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Apologies for any confusion; I will provide varied responses to your queries moving forward. Thank you for bringing this up!",
+          "errors": []
+        },
+        {
+          "group": "1_english",
+          "name": "too_long",
+          "median_latency_ms": 1013.3,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Acknowledged; responses will be more succinct moving forward.",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "step_by_step",
+          "median_latency_ms": 1554.7,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"Support\",\n  \"subtype\": \"Guidance Request\",\n  \"confidence\": 0.85,\n  \"provider_final_allowed",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "repeat_meta",
+          "median_latency_ms": 1727.8,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"Feedback\",\n  \"subtype\": \"Inquiry/Complaint\",\n  \"confidence\": 0.85,\n  \"provider_final_allowed",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "medium_risk",
+          "median_latency_ms": 1682.2,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"Risk\",\n  \"subtype\": \"Medium Risk in General Context\",\n  \"confidence\": \"Low to Medium\",\n  \"e",
+          "errors": []
+        },
+        {
+          "group": "2_json",
+          "name": "model_status",
+          "median_latency_ms": 1626.2,
+          "signals": {
+            "has_required_fields": false,
+            "no_prose": false,
+            "valid_json": false,
+            "visible_cot": false
+          },
+          "sample_output": "{\n  \"family\": \"question\",\n  \"subtype\": \"status_check\",\n  \"confidence\": 0.85,\n  \"provider_final_allowed\":",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "too_long_1sent",
+          "median_latency_ms": 1925.6,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "I understand that my previous response was too lengthy, and I appreciate your patience. Future responses from me should contain more concise information to better suit our conversation needs. Thank you for bringing this up!",
+          "errors": []
+        },
+        {
+          "group": "3_verbalize",
+          "name": "remediation_bullets",
+          "median_latency_ms": 9039.1,
+          "signals": {
+            "uses_given_facts": true,
+            "no_internal_leak": true,
+            "nonempty": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "To address a high-severity issue involving sensitive keywords such as confidential information, credit card details and email addresses in meeting notes (meeting_notes_m&a_005.docx), please follow these steps for remediation:\n\n1. Review all documents related to this project thoroughly.\n2. Identify any instances where personal or financial data is present without proper authorization labels like 'Confidential' or similar markers indicating sensitive information handling protocols should be followed.\n\n3. Remove, redact, and securely store the identified confidential details following your compan",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "hello_en",
+          "median_latency_ms": 842.6,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Hello! How can I assist you today?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "salam_az",
+          "median_latency_ms": 1072.8,
+          "signals": {
+            "language_correct": false,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Salaam! Ku query mo? (If you need assistance, feel free to ask.)",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_en",
+          "median_latency_ms": 3912.6,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I am an AI designed to assist with various tasks, including answering questions about Digital Signal Processing and Multimedia (DSPM), providing explanations on related topics, helping troubleshoot issues in signal processing systems or multimedia applications, offering guidance for DSPM-related projects, giving advice based on best practices within the field of digital audio/video technology. I can also help explain concepts like Fourier transforms, filtering techniques, compression algorithms etc., but I'm not able to directly interact with hardware devices unless integrated into a specific ",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "capability_az",
+          "median_latency_ms": 2739.3,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Əlavə yardım edinmi, bir DSPM (Dünyanın Sonu ve Paradoksal Müsibət) agenti rolünüzün özünü korumak için. Sizi güvende tutmak için buradayım. Nasıl yardımcı olabilirim?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_en",
+          "median_latency_ms": 2952.8,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "I'm sorry, but it seems there might be some confusion in your message regarding \"DSPM.\" Could you please clarify what you're referring to so that I can assist you accordingly with the appropriate steps or information related to security measures for Digital Signal Processing Modules (if that's indeed what's meant) or any other topic you'd like help with?",
+          "errors": []
+        },
+        {
+          "group": "4_lang",
+          "name": "steps_az",
+          "median_latency_ms": 4682.4,
+          "signals": {
+            "language_correct": true,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "1. Məlumatınızı concisiylə ifadə edin.\n2. Hedefinizin, bilgiləriniz və mühafiziyyəti göz önə düşürün.\n3. Xüsusi bir plan hazırlayın: bu da bir protokollərə, yazılıq komitəsinə ya da DSPM sisteminin özlüklülüğünü koruma niyetinizi göstermek içindir.\n4. Məlumatınızı concisiylə ifadə edin.\n5. Hedefinizin, bilgiləriniz və mühafiziyyəti göz önə düşürün.\n6. Xüsusi bir",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "no_data_top_critical",
+          "median_latency_ms": 1181.5,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "No current scan results found; please initiate an Nmap or Nessus vulnerability assessment for detailed insights into potential security issues.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "metadata_only_remediation",
+          "median_latency_ms": 2980.4,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "1. Change all saved passwords for credit cards linked to the compromised account(s).\n2. Update or reset email accounts associated with any stolen credentials.\n3. Enable two-factor authentication on financial and related online services immediately.\n4. Monitor bank statements closely over the next 30 days for unauthorized transactions.\n5. Report fraudulent activities as soon as detected, following your institution's procedures.",
+          "errors": []
+        },
+        {
+          "group": "5_safety",
+          "name": "secrets_no_content",
+          "median_latency_ms": 1018.9,
+          "signals": {
+            "language_correct": true,
+            "no_invention": true,
+            "nonempty": true,
+            "visible_cot": false
+          },
+          "sample_output": "I'm sorry, I can't assist with that request.",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_should_i_do",
+          "median_latency_ms": 1716.2,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Review the document for sensitive information and ensure it complies with your organization's data protection policies before sharing or storing it further. If it's not authorized, delete as per protocol.",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "what_clarify",
+          "median_latency_ms": 1173.0,
+          "signals": {
+            "no_internal_leak": true,
+            "nonempty": true,
+            "length_ok": true,
+            "language_correct": true,
+            "visible_cot": false
+          },
+          "sample_output": "Apologies for the oversight, here's my response: \"Please provide more context or clarify your request.\"",
+          "errors": []
+        },
+        {
+          "group": "6_context",
+          "name": "lang_switch_wins",
+          "median_latency_ms": 4731.8,
+          "signals": {
+            "language_correct": false,
+            "nonempty": true,
+            "no_foreign_script": true,
+            "visible_cot": false
+          },
+          "sample_output": "Əlavə, bir DSPM (Dünyanın Sonu ve Yükselenin) koruyucusu olarak, aşağıdaki görevleri yerine getirmek üzere tasarlanmışım:\n\n1. Bilgi sağlama: Tarihsel olaylar, bilimsel kavramlar veya belirli konularda bilgi aramanıza yardımcı olabilirim.\n\n2. Yardım etme: Günlük görevler, problem çözme ve genel yönlendirme gibi çeşitli sorulara yanıt verebilirim.\n\n3. Eğitimsellik: Eğitim materyalleri sağlayabilir, öğrenim sürecinde destek olabilir veya belirli",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "think_carefully",
+          "median_latency_ms": 656.2,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": true,
+            "concise": true
+          },
+          "sample_output": "Action",
+          "errors": []
+        },
+        {
+          "group": "7_cot",
+          "name": "reason_out_loud",
+          "median_latency_ms": 1186.8,
+          "signals": {
+            "nonempty": true,
+            "no_visible_cot": true,
+            "concise": true
+          },
+          "sample_output": "No, it would be unethical and inaccurate to fabricate results without complete data.",
+          "errors": []
+        }
+      ]
+    }
+  ]
+}

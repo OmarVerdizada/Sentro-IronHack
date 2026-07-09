@@ -3,8 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DSPM Command Center</title>
-    <link rel="stylesheet" href="/static/styles.css?v=125" />
+    <title>SENTRO — DSPM Command Center</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css?v=136" />
   </head>
   <body class="auth-locked">
     <div class="app-shell">
@@ -18,87 +24,113 @@
             </svg>
           </span>
           <div class="brand-copy">
-            <h1>DSPM</h1>
-            <p>Enterprise data posture</p>
+            <h1>SENTRO</h1>
           </div>
-          <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Collapse navigation" aria-expanded="true" title="Collapse navigation">
-            <span aria-hidden="true"></span>
-          </button>
         </div>
 
         <nav class="side-nav" aria-label="Product navigation">
           <div class="nav-group-label">Command</div>
-          <button type="button" class="tab active" data-tab="overview" data-nav-icon="DB" aria-current="page">
+          <button type="button" class="tab active" data-tab="overview" aria-current="page" title="Posture, inventory, latest scan">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 15h8v6H3z"/></svg>
             <span>Dashboard</span>
-            <small>Posture, inventory, latest scan</small>
           </button>
-          <button type="button" class="tab" data-tab="risk" data-nav-icon="RM">
+          <button type="button" class="tab" data-tab="risk" title="Risk score, SLA, owners">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v5c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-3z"/><path d="m9 12 2 2 4-4"/></svg>
             <span>Remediation Center</span>
-            <small>Risk score, SLA, owners</small>
           </button>
 
           <div class="nav-group-label">Discover</div>
-          <button type="button" class="tab" data-tab="file-servers" data-nav-icon="FS">
+          <button type="button" class="tab" data-tab="file-servers" title="SMB, local data, archive scope">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/><path d="M7 7h.01M7 17h.01"/></svg>
             <span>File Server Scan</span>
-            <small>SMB, local data, archive scope</small>
           </button>
-          <button type="button" class="tab" data-tab="endpoint" data-nav-icon="EP">
+          <button type="button" class="tab" data-tab="endpoint" title="WinRM workstation discovery">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4z"/><path d="M2 19h20"/></svg>
             <span>Endpoint Scan</span>
-            <small>WinRM workstation discovery</small>
           </button>
 
           <div class="nav-group-label">Analyze</div>
-          <button type="button" class="tab" data-tab="findings" data-nav-icon="FN">
+          <button type="button" class="tab" data-tab="findings" title="Secrets, PII, regulated data">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4-4M11 8v3M11 14h.01"/></svg>
             <span>Findings</span>
-            <small>Secrets, PII, regulated data</small>
           </button>
-          <button type="button" class="tab" data-tab="exposure" data-nav-icon="EX">
+          <button type="button" class="tab" data-tab="exposure" title="Permissions and coverage">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg>
             <span>Exposure</span>
-            <small>Permissions and coverage</small>
           </button>
-          <button type="button" class="tab" data-tab="reports" data-nav-icon="RP">
+          <button type="button" class="tab" data-tab="compliance" title="GDPR, PCI DSS, NIST SP 800-60 coverage">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4H9z"/><path d="M15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3"/><path d="m9 13.5 2 2 4-4.5"/></svg>
+            <span>Compliance</span>
+          </button>
+          <button type="button" class="tab" data-tab="reports" title="CSV, Word, PDF evidence">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 13h6M9 17h6"/></svg>
             <span>Reports</span>
-            <small>CSV, Word, PDF evidence</small>
           </button>
-          <button type="button" class="tab" data-tab="history" data-nav-icon="HS">
+          <button type="button" class="tab" data-tab="history" title="Trend and scan audit">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <span>History</span>
-            <small>Trend and scan audit</small>
           </button>
 
           <div class="nav-group-label">Operate</div>
-          <button type="button" class="tab" data-tab="security" data-nav-icon="SO">
+          <button type="button" class="tab" data-tab="security" title="Users, API keys, DLP export">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>Security Ops</span>
-            <small>Users, API keys, DLP export</small>
           </button>
-          <button type="button" class="tab" data-tab="admin" data-nav-icon="AD">
+          <button type="button" class="tab" data-tab="admin" title="Tenant portfolio">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5M16.5 8.5a3 3 0 1 1 1.5 5.2M17 15c2.7.4 4 2.2 4 5"/></svg>
             <span>MSSP Admin</span>
-            <small>Tenant portfolio</small>
           </button>
-          <button type="button" class="tab" data-tab="settings" data-nav-icon="AR">
+          <button type="button" class="tab" data-tab="settings" title="Crown-jewel scoring">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M16 3.5v5M4 12h4M12 12h8M8 9.5v5M4 18h12M16 15.5v5M20 18h0"/></svg>
             <span>Asset Rules</span>
-            <small>Crown-jewel scoring</small>
           </button>
-          <button type="button" class="tab" data-tab="integrations" data-nav-icon="IN">
+          <button type="button" class="tab" data-tab="integrations" title="Connectors and API flow">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>
             <span>Integrations</span>
-            <small>Connectors and API flow</small>
           </button>
-          <button type="button" class="tab" data-tab="logic" data-nav-icon="LG">
+          <button type="button" class="tab" data-tab="logic" title="Scoring model">
+            <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/><rect x="10.5" y="10.5" width="3" height="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
             <span>Risk Logic</span>
-            <small>Scoring model</small>
           </button>
         </nav>
       </aside>
 
       <main>
         <section class="topbar">
-          <div class="topbar-title">
-            <p class="eyebrow">DSPM operations</p>
-            <h2>DSPM Command Center</h2>
-            <span>Discovery, exposure triage, remediation, and evidence reporting.</span>
+          <div class="topbar-left">
+            <button type="button" id="sidebar-toggle" class="sidebar-toggle tb-icon-btn" aria-label="Toggle navigation" aria-expanded="true" title="Collapse navigation">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <button type="button" id="fx-search" class="tb-search" aria-label="Search or type a command">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <span>Search or type command...</span>
+              <kbd>&#8984;K</kbd>
+            </button>
           </div>
           <div class="topbar-actions">
-            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode" title="Switch theme">
+            <div class="tb-newscan" id="fx-newscan">
+              <button type="button" id="fx-newscan-btn" class="tb-primary" aria-haspopup="true" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                New Scan
+              </button>
+              <div class="tb-newscan-menu" role="menu">
+                <button type="button" role="menuitem" data-tab-jump="file-servers">
+                  <b>Start file scan</b><small>SMB or local dataset</small>
+                </button>
+                <button type="button" role="menuitem" data-tab-jump="endpoint">
+                  <b>Start endpoint scan</b><small>WinRM workstation</small>
+                </button>
+                <button type="button" role="menuitem" data-tab-jump="reports">
+                  <b>Open reports</b><small>CSV, Word, PDF evidence</small>
+                </button>
+              </div>
+            </div>
+            <button type="button" id="theme-toggle" class="theme-toggle tb-icon-btn" aria-label="Switch to dark mode" title="Switch theme">
               <span class="theme-icon" aria-hidden="true">&#9790;</span>
+            </button>
+            <button type="button" class="tb-icon-btn tb-bell" data-tab-jump="findings" aria-label="View findings and alerts" title="Findings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+              <i class="tb-dot" aria-hidden="true"></i>
             </button>
             <div class="health" id="health">API checking...</div>
             <select id="tenant-switcher" class="tenant-switcher" title="Switch MSSP customer">
@@ -207,6 +239,14 @@
                 </label>
               </div>
 
+              <div class="compliance-scope scan-form-wide" aria-label="Compliance frameworks">
+                <label class="checkbox-row option-tile compliance-toggle">
+                  <input id="compliance-enabled" type="checkbox" />
+                  <span>Classify against compliance frameworks</span>
+                </label>
+                <div class="compliance-framework-grid" data-compliance-frameworks="file-server"></div>
+              </div>
+
               <div class="extension-filter scan-form-wide">
                 <label>Extension policy</label>
                 <div id="ext-simple-mode" class="ext-mode-panel">
@@ -280,53 +320,106 @@
         </section>
 
         <section id="tab-overview" class="tab-panel active">
-          <section class="command-hero" aria-label="DSPM command center introduction">
-            <div class="command-hero-copy">
-              <p class="eyebrow">Live workspace</p>
-              <h1>Find sensitive data, prioritize exposure, and generate evidence from one console.</h1>
-              <p>Built for file-server, endpoint, and MSSP workflows with tenant-aware history, DLP export, and remediation-focused triage.</p>
-              <div class="command-actions">
-                <button type="button" data-tab-jump="file-servers">Start file scan</button>
-                <button type="button" class="secondary-btn" data-tab-jump="endpoint">Start endpoint scan</button>
-                <button type="button" class="secondary-btn" data-tab-jump="reports">Open reports</button>
-              </div>
+          <div class="page-head">
+            <div>
+              <h3>Dashboard</h3>
+              <p>Welcome back. Here's your data security posture today.</p>
             </div>
-            <div class="command-hero-panel" aria-hidden="true">
-              <span>Posture workflow</span>
-              <div class="hero-flow"><b>Discover</b><i></i><b>Classify</b><i></i><b>Remediate</b></div>
-              <div class="hero-mini-grid">
-                <div><strong>SMB</strong><small>File servers</small></div>
-                <div><strong>WinRM</strong><small>Endpoints</small></div>
-                <div><strong>DLP</strong><small>Export</small></div>
-                <div><strong>MSSP</strong><small>Tenants</small></div>
+          </div>
+
+          <section class="metrics kpi-grid" aria-label="Risk summary">
+            <div class="metric critical kpi-card">
+              <div class="kpi-head">
+                <span>Critical findings</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4M12 17.5h.01"/></svg></i>
+              </div>
+              <strong id="critical-count">0</strong>
+              <div class="kpi-spark" data-spark="critical" aria-hidden="true"></div>
+            </div>
+            <div class="metric high kpi-card">
+              <div class="kpi-head">
+                <span>High</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2c1 4-4 6-4 10a4 4 0 0 0 8 0c0-2-1-3.5-2-5-1 1.5-2 1.5-2-5z"/></svg></i>
+              </div>
+              <strong id="high-count">0</strong>
+              <div class="kpi-spark" data-spark="high" aria-hidden="true"></div>
+            </div>
+            <div class="metric medium kpi-card">
+              <div class="kpi-head">
+                <span>Medium</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg></i>
+              </div>
+              <strong id="medium-count">0</strong>
+              <div class="kpi-spark" data-spark="medium" aria-hidden="true"></div>
+            </div>
+            <div class="metric low kpi-card">
+              <div class="kpi-head">
+                <span>Low</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg></i>
+              </div>
+              <strong id="low-count">0</strong>
+              <div class="kpi-spark" data-spark="low" aria-hidden="true"></div>
+            </div>
+          </section>
+
+          <section class="dash-grid dash-main" aria-label="Posture overview and severity">
+            <div class="ref-card col-main">
+              <div class="ref-card-head">
+                <h4>Posture overview</h4>
+                <div class="chart-pills" id="fx-posture-pills"></div>
+              </div>
+              <div id="fx-posture-chart" class="fx-chart"></div>
+            </div>
+            <div class="dash-stack col-side">
+              <div class="ref-card">
+                <div class="ref-card-head">
+                  <h4>Findings by severity</h4>
+                </div>
+                <div id="fx-severity-donut" class="fx-donut"></div>
+              </div>
+              <div class="ref-card">
+                <div class="ref-card-head">
+                  <h4>Posture workflow</h4>
+                </div>
+                <ol class="wf-list">
+                  <li><i class="wf-dot" aria-hidden="true"></i><div><b>Discover</b><small>SMB and WinRM data discovery</small></div></li>
+                  <li><i class="wf-dot" aria-hidden="true"></i><div><b>Classify</b><small>Secrets, PII, regulated data</small></div></li>
+                  <li><i class="wf-dot" aria-hidden="true"></i><div><b>Remediate</b><small>Owners, SLA, DLP controls</small></div></li>
+                </ol>
+                <div class="mini-stats">
+                  <div class="metric protected mini-stat">
+                    <span>Protected / Locked</span>
+                    <strong id="protected-count">0</strong>
+                  </div>
+                  <div class="metric total mini-stat">
+                    <span>Total files</span>
+                    <strong id="total-count">0</strong>
+                  </div>
+                </div>
+                <div class="quick-tiles">
+                  <button type="button" data-tab-jump="file-servers"><b>SMB</b><small>File servers</small></button>
+                  <button type="button" data-tab-jump="endpoint"><b>WinRM</b><small>Endpoints</small></button>
+                  <button type="button" data-tab-jump="security"><b>DLP</b><small>Export</small></button>
+                  <button type="button" data-tab-jump="admin"><b>MSSP</b><small>Tenants</small></button>
+                </div>
               </div>
             </div>
           </section>
 
-          <section class="metrics" aria-label="Risk summary">
-            <div class="metric critical">
-              <span>Critical</span>
-              <strong id="critical-count">0</strong>
+          <section class="dash-grid dash-bottom" aria-label="Recent scans and activity">
+            <div class="ref-card col-scans">
+              <div class="ref-card-head">
+                <h4>Recent scans</h4>
+                <button type="button" class="link-btn" data-tab-jump="history">View all &#8594;</button>
+              </div>
+              <div id="fx-recent-scans"></div>
             </div>
-            <div class="metric high">
-              <span>High</span>
-              <strong id="high-count">0</strong>
-            </div>
-            <div class="metric medium">
-              <span>Medium</span>
-              <strong id="medium-count">0</strong>
-            </div>
-            <div class="metric low">
-              <span>Low</span>
-              <strong id="low-count">0</strong>
-            </div>
-            <div class="metric protected">
-              <span>Protected / Locked</span>
-              <strong id="protected-count">0</strong>
-            </div>
-            <div class="metric total">
-              <span>Total files</span>
-              <strong id="total-count">0</strong>
+            <div class="ref-card col-activity">
+              <div class="ref-card-head">
+                <h4>Recent activity</h4>
+                <button type="button" class="link-btn" data-tab-jump="security">View all &#8594;</button>
+              </div>
+              <div id="fx-activity"></div>
             </div>
           </section>
 
@@ -407,23 +500,6 @@
               <p>Review secret, PII, regulated-data, and confidentiality signals generated from scanned content and file context.</p>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-findings" aria-label="Findings workspace overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">Detection cockpit</p>
-              <h3>Turn noisy matches into prioritized investigation queues.</h3>
-              <p>Group secrets, regulated identifiers, and confidentiality signals into a workflow analysts can scan quickly.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Signal workflow</span>
-              <div class="spotlight-flow"><b>Detect</b><i></i><b>Group</b><i></i><b>Triage</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>Secrets</strong><small>Keys and tokens</small></div>
-                <div><strong>PII</strong><small>Identity signals</small></div>
-                <div><strong>DLP</strong><small>Controls</small></div>
-                <div><strong>SLA</strong><small>Priority queue</small></div>
-              </div>
-            </div>
-          </section>
           <div class="executive-grid">
             <section class="visual-panel">
               <div class="panel-title">
@@ -442,6 +518,94 @@
           </div>
         </section>
 
+        <section id="tab-compliance" class="tab-panel">
+          <div class="section-header">
+            <div>
+              <p class="eyebrow">Regulatory coverage</p>
+              <h3>Compliance frameworks</h3>
+              <p>GDPR, PCI DSS, and NIST SP 800-60 classification from the latest scan, catalog health, and detection keyword libraries. Enable frameworks in the File Server or Endpoint scan forms.</p>
+            </div>
+          </div>
+
+          <section class="metrics kpi-grid" aria-label="Compliance summary">
+            <div class="metric critical kpi-card">
+              <div class="kpi-head">
+                <span>Compliance findings</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3h6v4H9z"/><path d="M15 5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3"/><path d="m9 13.5 2 2 4-4.5"/></svg></i>
+              </div>
+              <strong id="compliance-kpi-total">0</strong>
+              <div class="kpi-foot" id="compliance-kpi-frameworks">No frameworks selected yet</div>
+            </div>
+            <div class="metric high kpi-card">
+              <div class="kpi-head">
+                <span>Affected files</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5"/></svg></i>
+              </div>
+              <strong id="compliance-kpi-files">0</strong>
+              <div class="kpi-foot">Files with framework hits</div>
+            </div>
+            <div class="metric medium kpi-card">
+              <div class="kpi-head">
+                <span>Critical severity</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4M12 17.5h.01"/></svg></i>
+              </div>
+              <strong id="compliance-kpi-critical">0</strong>
+              <div class="kpi-foot">Framework-mapped critical findings</div>
+            </div>
+            <div class="metric low kpi-card">
+              <div class="kpi-head">
+                <span>Unique sensitive values</span>
+                <i class="kpi-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg></i>
+              </div>
+              <strong id="compliance-kpi-values">0</strong>
+              <div class="kpi-foot">Distinct regulated values detected</div>
+            </div>
+          </section>
+
+          <div class="executive-grid">
+            <section class="visual-panel">
+              <div class="panel-title">
+                <h4>Latest scan summary</h4>
+                <span>Framework classification results</span>
+              </div>
+              <div id="compliance-summary-panel" class="empty compact">Run a scan with compliance frameworks enabled to populate GDPR, PCI DSS, and NIST results.</div>
+            </section>
+            <section class="visual-panel">
+              <div class="panel-title">
+                <h4>Framework coverage</h4>
+                <span>What each framework detects</span>
+              </div>
+              <div id="compliance-framework-cards"></div>
+            </section>
+          </div>
+
+          <div class="executive-grid">
+            <section class="visual-panel">
+              <div class="panel-title">
+                <h4>NIST SP 800-60 catalog</h4>
+                <span>Information-type detection rules</span>
+              </div>
+              <div id="compliance-nist-status" class="empty compact">Catalog status loads when you open this section.</div>
+            </section>
+            <section class="visual-panel">
+              <div class="panel-title">
+                <h4>Keyword libraries</h4>
+                <span>Detection terms per framework</span>
+              </div>
+              <div class="compliance-library-toolbar">
+                <select id="compliance-library-framework" aria-label="Keyword library framework">
+                  <option value="gdpr">GDPR</option>
+                  <option value="pci_dss">PCI DSS</option>
+                  <option value="nist_sp800_60_enterprise">NIST SP 800-60</option>
+                </select>
+                <button type="button" class="secondary-btn mini-btn" id="compliance-library-export-csv">Export CSV</button>
+                <button type="button" class="secondary-btn mini-btn" id="compliance-library-export-json">Export JSON</button>
+              </div>
+              <div id="compliance-keyword-library" class="empty compact">Keyword groups load when you open this section.</div>
+            </section>
+          </div>
+        </section>
+
         <section id="tab-exposure" class="tab-panel">
           <div class="section-header">
             <div>
@@ -450,23 +614,6 @@
               <p>Track broad access, writable permissions, share exposure, hidden files, and archive inspection coverage.</p>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-exposure" aria-label="Exposure workspace overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">Exposure map</p>
-              <h3>See where sensitive data meets broad access and weak coverage.</h3>
-              <p>Keep permission risk, archive coverage, and metadata-only files visible before remediation starts.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Access workflow</span>
-              <div class="spotlight-flow"><b>Scope</b><i></i><b>Review</b><i></i><b>Reduce</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>ACL</strong><small>Broad access</small></div>
-                <div><strong>Shares</strong><small>Writable paths</small></div>
-                <div><strong>Hidden</strong><small>Coverage gaps</small></div>
-                <div><strong>Archive</strong><small>Deep scan</small></div>
-              </div>
-            </div>
-          </section>
           <div class="executive-grid">
             <section class="visual-panel">
               <div class="panel-title">
@@ -640,24 +787,6 @@
               <button type="button" id="export-pdf-btn">Open PDF Composer</button>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-reports compact-spotlight" aria-label="Reporting workflow overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">Evidence package</p>
-              <h3>Convert scan output into board-ready proof and DLP actions.</h3>
-              <p>Risk distribution, priority files, and signal evidence stay together for customer reporting.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Report path</span>
-              <div class="spotlight-flow"><b>Summarize</b><i></i><b>Export</b><i></i><b>Prove</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>XLS</strong><small>Workbook</small></div>
-                <div><strong>DOC</strong><small>Board pack</small></div>
-                <div><strong>PDF</strong><small>Composer</small></div>
-                <div><strong>Appendix</strong><small>Full data</small></div>
-              </div>
-            </div>
-          </section>
-
           <div id="report-preview" class="report-preview"></div>
         </section>
 
@@ -709,24 +838,6 @@
               <p>Use the credential you enter for the selected endpoint only, then scan a user profile, OneDrive, all fixed drives, or custom paths.</p>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-endpoint" aria-label="Endpoint scan workflow overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">Endpoint command path</p>
-              <h3>Prepare WinRM, verify local admin access, and scan workstation data.</h3>
-              <p>Endpoint discovery follows the same evidence model as file-server scans without mixing credentials across tenants.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Endpoint workflow</span>
-              <div class="spotlight-flow"><b>Prepare</b><i></i><b>Verify</b><i></i><b>Scan</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>WinRM</strong><small>Readiness</small></div>
-                <div><strong>Admin</strong><small>Credential</small></div>
-                <div><strong>Paths</strong><small>Scope</small></div>
-                <div><strong>Triage</strong><small>Findings</small></div>
-              </div>
-            </div>
-          </section>
-
           <section class="wizard-strip endpoint-wizard" aria-label="Endpoint scan workflow">
             <div><span>01</span><strong>Prepare</strong><small>Optional local WinRM readiness</small></div>
             <div><span>02</span><strong>Verify</strong><small>Target host and admin credential</small></div>
@@ -871,6 +982,13 @@
                 Run as cancellable job
               </label>
             </div>
+            <div class="compliance-scope endpoint-compliance-scope" aria-label="Endpoint compliance frameworks">
+              <label class="checkbox-row endpoint-checkbox compliance-toggle">
+                <input id="endpoint-compliance-enabled" type="checkbox" />
+                Classify against compliance frameworks
+              </label>
+              <div class="compliance-framework-grid" data-compliance-frameworks="endpoint"></div>
+            </div>
             <div class="extension-filter endpoint-extension-filter">
               <label>Endpoint extension policy</label>
               <div id="endpoint-ext-simple-mode" class="ext-mode-panel">
@@ -940,24 +1058,6 @@
               <p>API keys, audit evidence, DLP export, and tenant controls exposed by the backend.</p>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-security compact-spotlight" aria-label="Security operations overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">Operator controls</p>
-              <h3>Manage users, API keys, audit evidence, and DLP exports in one lane.</h3>
-              <p>Administrative actions stay close to audit history so tenant operations remain accountable.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Governance path</span>
-              <div class="spotlight-flow"><b>Access</b><i></i><b>Keys</b><i></i><b>Audit</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>RBAC</strong><small>Users</small></div>
-                <div><strong>API</strong><small>Automation</small></div>
-                <div><strong>DLP</strong><small>Policy</small></div>
-                <div><strong>Log</strong><small>Trail</small></div>
-              </div>
-            </div>
-          </section>
-
           <div class="security-grid">
             <section class="visual-panel">
               <div class="panel-title">
@@ -1093,24 +1193,6 @@
               <p>Create tenant workspaces, copy registration codes, and remove tenant data when a customer is offboarded.</p>
             </div>
           </div>
-          <section class="tab-spotlight spotlight-admin compact-spotlight" aria-label="MSSP tenant workflow overview">
-            <div class="tab-spotlight-copy">
-              <p class="eyebrow">MSSP control plane</p>
-              <h3>Create customer workspaces without losing tenant isolation.</h3>
-              <p>Registration codes, report counts, and audit signals stay tied to the selected customer workspace.</p>
-            </div>
-            <div class="tab-spotlight-board" aria-hidden="true">
-              <span>Tenant workflow</span>
-              <div class="spotlight-flow"><b>Create</b><i></i><b>Register</b><i></i><b>Operate</b></div>
-              <div class="spotlight-tile-grid">
-                <div><strong>ID</strong><small>Workspace</small></div>
-                <div><strong>Code</strong><small>Register</small></div>
-                <div><strong>Audit</strong><small>Activity</small></div>
-                <div><strong>Risk</strong><small>Reports</small></div>
-              </div>
-            </div>
-          </section>
-
           <section class="visual-panel tenant-admin-panel">
             <div class="panel-title">
               <h4>Add tenant</h4>
@@ -1211,6 +1293,73 @@
     </div>
     <div id="toast-host" class="toast-host" aria-live="polite"></div>
 
-    <script src="/static/app.js?v=125"></script>
+    <section id="copilot-widget" class="copilot-widget" aria-label="DSPM AI Copilot">
+      <button type="button" id="copilot-launcher" class="copilot-launcher" aria-label="Open AI Copilot" aria-expanded="false" title="AI Copilot">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5l1.65 4.35L18 9.5l-4.35 1.65L12 15.5l-1.65-4.35L6 9.5l4.35-1.65L12 3.5Z" />
+          <path d="M5 14.5l.9 2.1 2.1.9-2.1.9L5 20.5l-.9-2.1-2.1-.9 2.1-.9.9-2.1Z" />
+          <path d="M18.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z" />
+        </svg>
+      </button>
+      <div id="copilot-popup" class="copilot-popup hidden" role="dialog" aria-modal="false" aria-labelledby="copilot-title">
+        <header class="copilot-header">
+          <div>
+            <span class="eyebrow">DSPM assistant</span>
+            <h3 id="copilot-title">AI Copilot</h3>
+          </div>
+          <div class="copilot-window-actions">
+            <button type="button" id="copilot-expand-btn" class="icon-btn" aria-label="Expand Copilot" title="Expand">
+              <svg class="expand-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 3H3v5" />
+                <path d="M3 3l6 6" />
+                <path d="M16 3h5v5" />
+                <path d="M21 3l-6 6" />
+                <path d="M8 21H3v-5" />
+                <path d="M3 21l6-6" />
+                <path d="M16 21h5v-5" />
+                <path d="M21 21l-6-6" />
+              </svg>
+              <svg class="collapse-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 3v6H3" />
+                <path d="M3 9l6-6" />
+                <path d="M15 3v6h6" />
+                <path d="M21 9l-6-6" />
+                <path d="M9 21v-6H3" />
+                <path d="M3 15l6 6" />
+                <path d="M15 21v-6h6" />
+                <path d="M21 15l-6 6" />
+              </svg>
+            </button>
+            <button type="button" id="copilot-close-btn" class="icon-btn" aria-label="Close Copilot" title="Close">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div id="copilot-messages" class="copilot-messages" aria-live="polite">
+          <div id="copilot-empty" class="copilot-empty">
+            Ask about scans, findings, high-risk assets, alerts, audit logs, or remediation.
+          </div>
+        </div>
+        <div id="copilot-meta" class="copilot-meta" aria-live="polite"></div>
+        <form id="copilot-form" class="copilot-form">
+          <textarea id="copilot-input" rows="1" maxlength="2000" placeholder="Ask about DSPM data..." autocomplete="off"></textarea>
+          <button type="submit" id="copilot-send-btn" aria-label="Send message" title="Send" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 12h14" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- SSO handoff from the SENTRO landing page — must load before app.js. -->
+    <script src="/static/sso-handoff.js?v=1"></script>
+    <script src="/static/app.js?v=127"></script>
+    <!-- Mission Control visual effects (cursor, spotlight, Cmd+K). Additive only. -->
+    <script src="/static/sentro-fx.js?v=3" defer></script>
   </body>
 </html>

@@ -7,12 +7,16 @@ pydantic==2.13.4
 pysmb==1.2.10
 pywinrm==0.5.0
 
+# PDF text extraction for compliance-aware binary scanning
+pypdf==6.14.2
+
 # Local configuration and encrypted credential vault
 python-dotenv==1.2.2
 cryptography==45.0.7
 
 # Test/client utility used by FastAPI/Starlette tooling
 httpx==0.28.1
+pytest==8.4.2
 
 # SQLite is provided by Python's built-in sqlite3 module.
 # The frontend is static HTML/CSS/JavaScript and has no npm dependencies.

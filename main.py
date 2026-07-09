@@ -6,6 +6,7 @@ from pathlib import Path
 
 import uvicorn
 
+from backend.compliance_service import enrich_report_with_compliance, normalize_framework_ids
 from discovery.discovery_engine import DSPMDiscoveryEngine, ScanConfig
 from scripts.logger import get_logger
 from scripts.report import generate_report
@@ -32,12 +33,15 @@ def run_scan(args: argparse.Namespace) -> None:
         include_system=args.include_system,
         hidden_filter_enabled=args.only_hidden,
         system_filter_enabled=args.only_system,
+        compliance_enabled=args.compliance,
+        compliance_frameworks=normalize_framework_ids(args.frameworks.split(",")) if args.frameworks else [],
     )
     engine = DSPMDiscoveryEngine(config)
     report = engine.run()
+    data = enrich_report_with_compliance(report.to_dict(), args.compliance, config.compliance_frameworks)
 
     output_path = Path(args.output)
-    generate_report(report, output_path)
+    generate_report(data, output_path)
 
     logger.info("Scan completed: %s files analyzed", report.summary.total_files)
     logger.info("Report saved to %s", output_path)
@@ -66,6 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument("--include-system", action="store_true", help="Include system files in an unrestricted scan.")
     scan_parser.add_argument("--only-hidden", action="store_true", help="Scan only hidden files, optionally combined with --extensions.")
     scan_parser.add_argument("--only-system", action="store_true", help="Scan only system files, optionally combined with --extensions.")
+    scan_parser.add_argument("--compliance", action="store_true", help="Enable compliance classifiers and mapping.")
+    scan_parser.add_argument("--frameworks", default="", help="Comma-separated compliance frameworks, e.g. gdpr,pci_dss.")
     scan_parser.add_argument("--output", default="report.json", help="Output report JSON path.")
     scan_parser.set_defaults(func=run_scan)
 

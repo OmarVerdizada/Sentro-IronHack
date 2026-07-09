@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ class ScanJob:
             "message": self.message,
             "created_at": self.created_at,
             "finished_at": self.finished_at,
+            "elapsed_seconds": _elapsed_seconds(self.created_at, self.finished_at),
             "result": self.result,
             "error": self.error,
         }
@@ -61,6 +63,12 @@ def _parse_time(value: str | None) -> float:
         return datetime.fromisoformat(value).timestamp()
     except ValueError:
         return 0.0
+
+
+def _elapsed_seconds(created_at: str, finished_at: str | None = None) -> float:
+    start = _parse_time(created_at)
+    end = _parse_time(finished_at) if finished_at else datetime.now(timezone.utc).timestamp()
+    return round(max(0.0, end - start), 3)
 
 
 def cleanup_jobs() -> None:
@@ -130,7 +138,16 @@ def _shrink_result(data: dict) -> dict:
 
 
 def _safe_job_error(exc: Exception) -> str:
-    return "Scan failed or was cancelled" if not str(exc) else str(exc).splitlines()[0][:180]
+    raw = str(exc or "").lower()
+    if "cancel" in raw:
+        return "Scan was cancelled."
+    if "invalid literal" in raw or "base 16" in raw or "valueerror" in raw:
+        return "Scan failed while parsing malformed encoded data. Refresh the backend and retry; malformed evidence is skipped by the current parser."
+    if "access denied" in raw or "unauthorized" in raw:
+        return "Scan failed because the credential cannot read one or more selected paths."
+    if "connection" in raw or "timed out" in raw or "winrm" in raw:
+        return "Scan failed because the target is unreachable or timed out."
+    return "Scan failed. Check backend logs for diagnostic details."
 
 
 def _run_custom_job(job: ScanJob, runner: Callable[[ScanJob], dict]) -> None:
@@ -153,6 +170,7 @@ def _run_custom_job(job: ScanJob, runner: Callable[[ScanJob], dict]) -> None:
         job.status = "failed"
         job.error = _safe_job_error(exc)
         job.message = "Failed"
+        print(f"[scan-job-error] job={job.id} error={exc}\n{traceback.format_exc()}", file=sys.stderr)
     finally:
         job.finished_at = datetime.now(timezone.utc).isoformat()
 
@@ -160,15 +178,29 @@ def _run_custom_job(job: ScanJob, runner: Callable[[ScanJob], dict]) -> None:
 def _run_scan_job(job: ScanJob, config: ScanConfig, on_complete: Callable[[dict], None]) -> dict:
     if job.cancel_requested:
         raise RuntimeError("Scan cancelled")
-    job.progress = 10
+    job.progress = 7
     job.message = "Collecting files"
     config.cancel_check = lambda: job.cancel_requested
+    config.progress_callback = lambda stage, completed, total: _update_scan_job_progress(job, stage, completed, total)
     engine = DSPMDiscoveryEngine(config)
     report = engine.run()
     data = report.to_dict()
     if job.cancel_requested:
         raise RuntimeError("Scan cancelled")
-    job.progress = 95
+    job.progress = max(job.progress, 96)
     job.message = "Saving report"
     on_complete(data)
     return data
+
+
+def _update_scan_job_progress(job: ScanJob, stage: str, completed: int, total: int) -> None:
+    total = max(int(total or 0), 1)
+    completed = max(0, min(int(completed or 0), total))
+    if stage == "collected":
+        job.progress = max(job.progress, 15)
+        job.message = f"Collected {completed} files. Preparing analysis"
+        return
+    if stage == "analyzing":
+        ratio = completed / total
+        job.progress = max(job.progress, min(94, 15 + int(ratio * 79)))
+        job.message = f"Analyzing files {completed}/{total}"

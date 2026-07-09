@@ -1,5 +1,6 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import os
@@ -14,11 +15,15 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from backend.alerts import evaluate_alerts
+from backend.compliance_service import enrich_report_with_compliance, normalize_framework_ids
+from backend.copilot.router import router as copilot_router
+from backend.copilot.session_context import session_context_sweeper
+from backend.finding_contracts import build_nist_finding_detail, get_finding_display_name, normalize_framework_id
 from backend.jobs import cancel_job, cleanup_jobs, create_job, create_scan_job, get_job
 from backend.security import (
     Principal,
@@ -51,12 +56,35 @@ from backend.store import (
     rotate_registration_code,
     save_scan_history,
     tenant_exists,
+    get_finding,
+    get_finding_history,
+    get_finding_occurrences,
+    list_findings,
+    update_finding_lifecycle,
+    update_finding_workflow,
     update_user_password,
     update_user_profile,
     update_user_role,
     update_user_active,
 )
 from backend.vault import CredentialVault
+from classification.compliance.keyword_library import (
+    export_keyword_groups,
+    import_keyword_groups,
+    list_keyword_groups,
+    validate_keyword_import,
+)
+from classification.compliance.nist_catalog import (
+    activate_nist_catalog,
+    export_nist_catalog,
+    get_nist_rule,
+    import_nist_catalog,
+    list_nist_rules,
+    load_nist_catalog,
+    nist_catalog_status,
+    rollback_nist_catalog,
+    validate_nist_catalog,
+)
 from collectors.file_scanner import normalize_extension_filter, scan_directory
 from collectors.winrm_endpoint_scanner import (
     ENDPOINT_PATH_ALIASES,
@@ -72,6 +100,9 @@ from scripts.report import generate_report
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
+# Production build of the SENTRO landing page (frontend-landing). When it
+# exists, the landing is served at "/" and "/login" from this same port.
+LANDING_DIST = BASE_DIR / "frontend-landing" / "dist"
 vault = CredentialVault()
 PROTECTED_USERS = {"admin"}
 DEFAULT_CORS_ORIGINS = [
@@ -79,6 +110,9 @@ DEFAULT_CORS_ORIGINS = [
     "http://localhost:8000",
     "http://127.0.0.1:3000",
     "http://localhost:3000",
+    # SENTRO landing page dev server (its /login posts to /api/auth/login).
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
 ]
 CORS_ORIGINS = [
     origin.strip()
@@ -113,11 +147,19 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Tenant-ID"],
 )
 
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+if (LANDING_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=LANDING_DIST / "assets"), name="landing-assets")
+app.include_router(copilot_router)
+
+
+@app.on_event("startup")
+async def _start_copilot_session_sweeper() -> None:
+    asyncio.create_task(session_context_sweeper())
 
 
 @app.middleware("http")
@@ -129,8 +171,10 @@ async def secure_response_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-        "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; "
+        "font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     )
     if request.url.scheme == "https" or IS_PRODUCTION:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -207,6 +251,16 @@ class ScanRequest(ConnectionRequest):
     save_report: bool = True
     async_scan: bool = False
     asset_overrides: list[AssetOverride] = Field(default_factory=list)
+    compliance_enabled: bool = False
+    compliance_frameworks: list[str] = Field(default_factory=list, max_length=12)
+
+    @field_validator("compliance_frameworks")
+    @classmethod
+    def _validate_compliance_frameworks(cls, values: list[str]) -> list[str]:
+        try:
+            return normalize_framework_ids(values)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class EndpointScanRequest(BaseModel):
@@ -230,11 +284,21 @@ class EndpointScanRequest(BaseModel):
     system_filter_enabled: bool = False
     save_report: bool = True
     asset_overrides: list[AssetOverride] = Field(default_factory=list)
+    compliance_enabled: bool = False
+    compliance_frameworks: list[str] = Field(default_factory=list, max_length=12)
 
     @field_validator("host", "domain", "username", "credential_ref")
     @classmethod
     def _clean_endpoint_text(cls, value: str) -> str:
         return re.sub(r"[\x00-\x1f\x7f]", "", value or "").strip()
+
+    @field_validator("compliance_frameworks")
+    @classmethod
+    def _validate_endpoint_compliance_frameworks(cls, values: list[str]) -> list[str]:
+        try:
+            return normalize_framework_ids(values)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
     @field_validator("target_username")
     @classmethod
@@ -265,6 +329,101 @@ class EndpointScanRequest(BaseModel):
                 continue
             raise ValueError("Endpoint paths must be known aliases or absolute Windows paths")
         return cleaned or ["desktop", "documents", "downloads"]
+
+
+class FindingWorkflowUpdate(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+    type: str = Field(min_length=1, max_length=120)
+    fingerprint: str = Field(default="", max_length=128)
+    action: str = Field(default="update", max_length=40)
+    review_status: str = Field(default="", max_length=40)
+    exception_status: str = Field(default="", max_length=40)
+    exception_reason: str = Field(default="", max_length=500)
+    owner: str = Field(default="", max_length=160)
+    due_date: str = Field(default="", max_length=40)
+    sla: str = Field(default="", max_length=80)
+    comment: str = Field(default="", max_length=1000)
+
+    @field_validator("path", "type", "fingerprint", "action", "review_status", "exception_status", "exception_reason", "owner", "due_date", "sla", "comment")
+    @classmethod
+    def _clean_workflow_text(cls, value: str) -> str:
+        return re.sub(r"[\x00-\x1f\x7f]", "", value or "").strip()
+
+
+class FindingLifecyclePayload(BaseModel):
+    status: str = Field(default="", max_length=40)
+    owner: str = Field(default="", max_length=160)
+    comment: str = Field(default="", max_length=1000)
+    reason: str = Field(default="", max_length=1000)
+    resolution: str = Field(default="", max_length=1000)
+    business_justification: str = Field(default="", max_length=2000)
+    approver: str = Field(default="", max_length=160)
+    expiration_date: str = Field(default="", max_length=40)
+    compensating_controls: list[str] = Field(default_factory=list, max_length=20)
+    affected_assets: list[str] = Field(default_factory=list, max_length=200)
+    accepted_volume: int = Field(default=0, ge=0, le=100000000)
+    review_date: str = Field(default="", max_length=40)
+    sla_due: str = Field(default="", max_length=40)
+
+    @field_validator("status", "owner", "comment", "reason", "resolution", "business_justification", "approver", "expiration_date", "review_date", "sla_due")
+    @classmethod
+    def _clean_lifecycle_text(cls, value: str) -> str:
+        return re.sub(r"[\x00-\x1f\x7f]", "", value or "").strip()
+
+    @field_validator("compensating_controls", "affected_assets")
+    @classmethod
+    def _clean_lifecycle_list(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in values or []:
+            value = re.sub(r"[\x00-\x1f\x7f]", "", str(item or "")).strip()
+            if value:
+                cleaned.append(value[:240])
+        return cleaned
+
+
+class ComplianceKeywordGroup(BaseModel):
+    framework: str = Field(default="gdpr", max_length=40)
+    language: str = Field(default="custom", max_length=32)
+    category: str = Field(default="", max_length=80)
+    type: str = Field(default="", max_length=80)
+    finding_type: str = Field(default="", max_length=80)
+    label: str = Field(default="", max_length=160)
+    risk: str = Field(default="MEDIUM", pattern="^(LOW|MEDIUM|HIGH|CRITICAL|low|medium|high|critical)$")
+    terms: list[str] = Field(default_factory=list, max_length=5000)
+
+    @field_validator("framework", "language", "category", "type", "label", "risk")
+    @classmethod
+    def _clean_keyword_text(cls, value: str) -> str:
+        return re.sub(r"[\x00-\x1f\x7f]", "", value or "").strip()
+
+    @field_validator("terms")
+    @classmethod
+    def _clean_terms(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in values or []:
+            term = " ".join(re.sub(r"[\x00-\x1f\x7f]", "", str(item or "")).strip().split())
+            key = term.lower()
+            if term and key not in seen:
+                cleaned.append(term[:160])
+                seen.add(key)
+        return cleaned
+
+
+class ComplianceKeywordImportRequest(BaseModel):
+    framework: str = Field(default="gdpr", max_length=40)
+    language: str = Field(default="custom", max_length=32)
+    mode: str = Field(default="merge", pattern="^(merge|replace_type|replace_category|replace_framework|replace_language|replace_custom)$")
+    keywords: list[ComplianceKeywordGroup] = Field(default_factory=list, max_length=1000)
+
+
+class NISTCatalogPayload(BaseModel):
+    catalog: dict = Field(default_factory=dict)
+    dry_run: bool = True
+
+
+class NISTCatalogActivationPayload(BaseModel):
+    catalog_hash: str = Field(min_length=64, max_length=64)
 
 
 class LocalWinRMActivationRequest(BaseModel):
@@ -339,11 +498,17 @@ class DemoDataRequest(BaseModel):
 
 @app.get("/")
 def login_root() -> FileResponse:
+    landing = LANDING_DIST / "index.html"
+    if landing.is_file():
+        return FileResponse(landing)
     return FileResponse(FRONTEND_DIR / "login.html")
 
 
 @app.get("/login")
 def login_page() -> FileResponse:
+    landing = LANDING_DIST / "index.html"
+    if landing.is_file():
+        return FileResponse(landing)
     return FileResponse(FRONTEND_DIR / "login.html")
 
 
@@ -370,6 +535,270 @@ def health() -> dict:
 @app.get("/api/risk-rules")
 def risk_rules(_: Principal = Depends(require_role("viewer"))) -> dict:
     return {"rules": get_risk_rules()}
+
+
+@app.get("/api/compliance-keywords")
+def compliance_keywords(
+    framework: str = Query(default="gdpr", max_length=40),
+    language: str = Query(default="", max_length=32),
+    category: str = Query(default="", max_length=80),
+    source: str = Query(default="all", max_length=20),
+    principal: Principal = Depends(require_role("viewer")),
+) -> dict:
+    return list_keyword_groups(principal.tenant_id, framework, language=language, category=category, source=source)
+
+
+@app.post("/api/compliance-keywords/validate")
+def compliance_keywords_validate(payload: ComplianceKeywordImportRequest, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return validate_keyword_import(principal.tenant_id, payload.model_dump())
+
+
+@app.post("/api/compliance-keywords/import")
+def compliance_keywords_import(payload: ComplianceKeywordImportRequest, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    try:
+        result = import_keyword_groups(principal.tenant_id, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(
+        principal.tenant_id,
+        principal.subject,
+        "compliance_keywords.imported",
+        {
+            "framework": result.get("framework"),
+            "mode": result.get("mode"),
+            "new_terms": result.get("new_terms"),
+            "duplicates": result.get("duplicates"),
+        },
+    )
+    return result
+
+
+@app.get("/api/compliance-keywords/export")
+def compliance_keywords_export(
+    framework: str = Query(default="gdpr", max_length=40),
+    language: str = Query(default="", max_length=32),
+    source: str = Query(default="all", max_length=20),
+    format: str = Query(default="json", max_length=10),
+    principal: Principal = Depends(require_role("viewer")),
+) -> Response:
+    filename, media_type, content = export_keyword_groups(principal.tenant_id, framework, language=language, source=source, fmt=format)
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.get("/api/compliance-keywords/template")
+def compliance_keywords_template(
+    framework: str = Query(default="gdpr", max_length=40),
+    language: str = Query(default="ru", max_length=32),
+    principal: Principal = Depends(require_role("viewer")),
+) -> dict:
+    _ = principal
+    normalized_framework = framework.strip().lower().replace("-", "_")
+    if normalized_framework == "pci_dss":
+        return {
+            "framework": "pci_dss",
+            "language": language,
+            "mode": "merge",
+            "keywords": [
+                {
+                    "framework": "pci_dss",
+                    "language": language,
+                    "category": "pci_cardholder_data",
+                    "type": "pci_chd_pan",
+                    "label": "Primary Account Number",
+                    "risk": "CRITICAL",
+                    "terms": ["primary account number", "card number", "full pan"],
+                },
+                {
+                    "framework": "pci_dss",
+                    "language": language,
+                    "category": "pci_sensitive_authentication_data",
+                    "type": "pci_sad_cvv",
+                    "label": "Card Verification Code / Value",
+                    "risk": "CRITICAL",
+                    "terms": ["cvv", "cvc2", "card security code"],
+                },
+                {
+                    "framework": "pci_dss",
+                    "language": language,
+                    "category": "pci_scope_context",
+                    "type": "pci_payment_context",
+                    "label": "Payment Scope Context",
+                    "risk": "MEDIUM",
+                    "terms": ["payment gateway", "cardholder data environment", "processor export"],
+                },
+            ],
+            "notes": [
+                "PCI DSS imports should use pci_cardholder_data, pci_sensitive_authentication_data, or pci_scope_context categories.",
+                "Custom PCI context terms help triage scope but do not confirm CHD/SAD without structural detector evidence.",
+                "Raw PAN, CVV, PIN, and track values are not stored in finding evidence.",
+            ],
+        }
+    if normalized_framework == "nist_sp800_60_enterprise":
+        return {
+            "framework": "nist_sp800_60_enterprise",
+            "language": language,
+            "mode": "merge",
+            "keywords": [
+                {
+                    "framework": "nist_sp800_60_enterprise",
+                    "language": language,
+                    "category": "nist_privacy_pii",
+                    "type": "nist_privacy_pii_type_01",
+                    "label": "Local PII synonym overlay",
+                    "risk": "HIGH",
+                    "terms": ["local personal identifier", "müştəri fin kodu"],
+                },
+                {
+                    "framework": "nist_sp800_60_enterprise",
+                    "language": language,
+                    "category": "nist_credentials_secrets",
+                    "type": "nist_credentials_secrets_type_01",
+                    "label": "Local credential synonym overlay",
+                    "risk": "CRITICAL",
+                    "terms": ["breakglass token", "platform secret"],
+                },
+            ],
+            "notes": [
+                "This endpoint imports tenant overlays only; it does not replace official NIST baseline rules.",
+                "Allowed overlay fields include terms, structured_field_names, negative_keywords, allowed_file_types, excluded_paths, owner, and status metadata.",
+                "Use /api/nist/catalog/import and /api/nist/catalog/activate for full admin-managed baseline upgrades.",
+            ],
+        }
+    return {
+        "framework": framework,
+        "language": language,
+        "mode": "merge",
+        "keywords": [
+            {
+                "framework": framework,
+                "language": language,
+                "category": "pii",
+                "type": "gdpr_full_name",
+                "label": "Full name",
+                "risk": "LOW",
+                "terms": ["subject full legal name", "employee legal name", "customer full name"],
+            },
+            {
+                "framework": framework,
+                "language": language,
+                "category": "government_ids",
+                "type": "gdpr_passport_number",
+                "label": "Passport number",
+                "risk": "HIGH",
+                "terms": ["passport number", "passport document number", "travel document identifier"],
+            },
+            {
+                "framework": framework,
+                "language": language,
+                "category": "health",
+                "type": "gdpr_health_medical_record",
+                "label": "Health / medical",
+                "risk": "HIGH",
+                "terms": ["medical record number", "clinical diagnosis", "patient treatment plan"],
+            },
+            {
+                "framework": framework,
+                "language": language,
+                "category": "custom",
+                "type": "custom_sensitive_contract",
+                "label": "Custom sensitive contract",
+                "risk": "MEDIUM",
+                "terms": ["custom board contract marker", "restricted vendor agreement"],
+            },
+        ],
+        "notes": [
+            "JSON imports accept keywords/groups with framework, language, category, type, label, risk, and terms.",
+            "CSV imports should include keyword,type,category,label,risk columns when adding custom findings.",
+            "TXT imports use the selected finding type/category/risk from the UI and split terms by comma, semicolon, pipe, tab, or new line.",
+        ],
+    }
+
+
+@app.get("/api/nist/catalog/status")
+def nist_catalog_status_endpoint(_: Principal = Depends(require_role("viewer"))) -> dict:
+    return nist_catalog_status()
+
+
+@app.get("/api/nist/catalog")
+def nist_catalog_endpoint(
+    category: str = Query(default="", max_length=120),
+    source_kind: str = Query(default="", max_length=40),
+    handling_tier: str = Query(default="", max_length=40),
+    severity: str = Query(default="", max_length=40),
+    cia_impact: str = Query(default="", max_length=40),
+    detection_mode: str = Query(default="", max_length=80),
+    search: str = Query(default="", max_length=160),
+    include_keywords: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(require_role("viewer")),
+) -> dict:
+    _ = principal
+    return list_nist_rules(
+        category=category,
+        source_kind=source_kind,
+        handling_tier=handling_tier,
+        severity=severity,
+        cia_impact=cia_impact,
+        detection_mode=detection_mode,
+        search=search,
+        include_keywords=include_keywords,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/nist/catalog/rules/{rule_id}")
+def nist_catalog_rule(rule_id: str, principal: Principal = Depends(require_role("viewer"))) -> dict:
+    _ = principal
+    rule = get_nist_rule(rule_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="NIST rule not found")
+    return {"rule": rule, "catalog_status": nist_catalog_status()}
+
+
+@app.post("/api/nist/catalog/validate")
+def nist_catalog_validate(payload: NISTCatalogPayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    result = validate_nist_catalog(payload.catalog)
+    audit(principal.tenant_id, principal.subject, "nist.catalog.validated", {"valid": result.get("valid"), "catalog_hash": result.get("catalog_hash")})
+    return result
+
+
+@app.post("/api/nist/catalog/import")
+def nist_catalog_import(payload: NISTCatalogPayload, principal: Principal = Depends(require_role("admin"))) -> dict:
+    try:
+        result = import_nist_catalog(payload.catalog, dry_run=payload.dry_run, actor=principal.subject)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(principal.tenant_id, principal.subject, "nist.catalog.imported", {"dry_run": payload.dry_run, "catalog_hash": result.get("catalog_hash"), "valid": result.get("valid")})
+    return result
+
+
+@app.post("/api/nist/catalog/activate")
+def nist_catalog_activate(payload: NISTCatalogActivationPayload, principal: Principal = Depends(require_role("admin"))) -> dict:
+    try:
+        result = activate_nist_catalog(payload.catalog_hash, actor=principal.subject)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(principal.tenant_id, principal.subject, "nist.catalog.activated", {"catalog_hash": result.get("catalog_hash")})
+    return result
+
+
+@app.post("/api/nist/catalog/rollback")
+def nist_catalog_rollback(principal: Principal = Depends(require_role("admin"))) -> dict:
+    try:
+        result = rollback_nist_catalog(actor=principal.subject)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit(principal.tenant_id, principal.subject, "nist.catalog.rollback", {"catalog_hash": result.get("catalog_hash")})
+    return result
+
+
+@app.get("/api/nist/catalog/export")
+def nist_catalog_export(principal: Principal = Depends(require_role("viewer"))) -> Response:
+    _ = principal
+    filename, media_type, content = export_nist_catalog()
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @app.post("/api/auth/login")
@@ -776,13 +1205,14 @@ def scan(payload: ScanRequest, principal: Principal = Depends(require_role("anal
         if not _is_local_endpoint_host(payload.server):
             _validate_scan_target(payload.server)
         if payload.async_scan:
-            job = create_scan_job(principal.tenant_id, _to_config(payload, principal.tenant_id), lambda data: _persist_scan(data, payload, principal))
+            job = create_scan_job(principal.tenant_id, _to_config(payload, principal.tenant_id), lambda data: _persist_compliance_scan(data, payload, principal))
             audit(principal.tenant_id, principal.subject, "scan.queued", {"job_id": job.id, "server": _safe_target_label(payload.server)})
             return job.to_dict()
 
         engine = DSPMDiscoveryEngine(_to_config(payload, principal.tenant_id))
         report = engine.run()
         data = report.to_dict()
+        _apply_compliance(data, payload)
         _persist_scan(data, payload, principal)
         audit(principal.tenant_id, principal.subject, "scan.completed", {"scan_id": data.get("scan_id")})
         return data
@@ -833,6 +1263,130 @@ def saved_scan_report(scan_id: str, principal: Principal = Depends(require_role(
     if report is None:
         raise HTTPException(status_code=404, detail="Saved scan report not found")
     return {"report": report}
+
+
+@app.get("/api/findings")
+def findings_index(
+    principal: Principal = Depends(require_role("viewer")),
+    status: str = Query(default="", max_length=40),
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> dict:
+    return {"findings": list_findings(principal.tenant_id, status=status, limit=limit)}
+
+
+@app.get("/api/findings/{finding_id}")
+def finding_detail(finding_id: str, principal: Principal = Depends(require_role("viewer"))) -> dict:
+    finding = get_finding(principal.tenant_id, finding_id)
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    framework = normalize_framework_id(finding.get("framework"))
+    detail = build_nist_finding_detail(finding) if framework == "nist_sp800_60_enterprise" else {"summary": {"display_name": get_finding_display_name(finding), "framework": framework}}
+    finding["display_name"] = finding.get("display_name") or get_finding_display_name(finding)
+    return {"finding": finding, "framework": framework, "detail": detail}
+
+
+@app.post("/api/findings/detail")
+def finding_detail_preview(payload: dict, principal: Principal = Depends(require_role("viewer"))) -> dict:
+    _ = principal
+    finding = payload.get("finding") if isinstance(payload, dict) else {}
+    if not isinstance(finding, dict):
+        raise HTTPException(status_code=400, detail="finding must be an object")
+    framework = normalize_framework_id(finding.get("framework"))
+    finding["display_name"] = finding.get("display_name") or get_finding_display_name(finding)
+    detail = build_nist_finding_detail(finding) if framework == "nist_sp800_60_enterprise" else {"summary": {"display_name": finding["display_name"], "framework": framework}}
+    return {"finding": finding, "framework": framework, "detail": detail}
+
+
+@app.patch("/api/findings/{finding_id}/status")
+def finding_status_update(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "status", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/assign")
+def finding_assign(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "assign", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/comment")
+def finding_comment(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "comment", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/suppress")
+def finding_suppress(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "suppress", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/false-positive")
+def finding_false_positive(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "false-positive", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/risk-acceptance")
+def finding_risk_acceptance(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "risk-acceptance", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/resolve")
+def finding_resolve(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "resolve", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/reopen")
+def finding_reopen(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "reopen", payload, principal)
+
+
+@app.post("/api/findings/{finding_id}/validate")
+def finding_validate(finding_id: str, payload: FindingLifecyclePayload, principal: Principal = Depends(require_role("analyst"))) -> dict:
+    return _finding_lifecycle_action(finding_id, "validate", payload, principal)
+
+
+@app.get("/api/findings/{finding_id}/history")
+def finding_history(finding_id: str, principal: Principal = Depends(require_role("viewer"))) -> dict:
+    history = get_finding_history(principal.tenant_id, finding_id)
+    if history is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"history": history}
+
+
+@app.get("/api/findings/{finding_id}/occurrences")
+def finding_occurrences(finding_id: str, principal: Principal = Depends(require_role("viewer"))) -> dict:
+    occurrences = get_finding_occurrences(principal.tenant_id, finding_id)
+    if occurrences is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"occurrences": occurrences}
+
+
+def _finding_lifecycle_action(finding_id: str, action: str, payload: FindingLifecyclePayload, principal: Principal) -> dict:
+    try:
+        finding = update_finding_lifecycle(principal.tenant_id, finding_id, action, payload.model_dump(), principal.subject)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"finding": finding}
+
+
+@app.patch("/api/history/{scan_id}/findings/workflow")
+def finding_workflow_update(
+    scan_id: str,
+    payload: FindingWorkflowUpdate,
+    principal: Principal = Depends(require_role("analyst")),
+) -> dict:
+    try:
+        finding = update_finding_workflow(
+            principal.tenant_id,
+            scan_id,
+            {"path": payload.path, "type": payload.type, "fingerprint": payload.fingerprint},
+            payload.model_dump(exclude={"path", "type", "fingerprint"}),
+            principal.subject,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found in saved scan report")
+    return {"finding": finding}
 
 
 def _file_hash_value(file_record: dict) -> str:
@@ -1211,6 +1765,25 @@ def _persist_scan(data: dict, payload: ScanRequest | EndpointScanRequest, princi
     if payload.save_report:
         report_id = str(data.get("scan_id") or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"))
         generate_report(data, REPORT_DIR / f"{principal.tenant_id}_{report_id}.json")
+    try:
+        from backend.copilot.insight_hooks import on_scan_complete
+
+        on_scan_complete(principal.tenant_id, scan_id)
+    except Exception as exc:
+        audit(principal.tenant_id, principal.subject, "copilot.insights_failed", {"scan_id": scan_id, "error": type(exc).__name__})
+
+
+def _apply_compliance(data: dict, payload: ScanRequest | EndpointScanRequest) -> dict:
+    return enrich_report_with_compliance(
+        data,
+        bool(getattr(payload, "compliance_enabled", False)),
+        getattr(payload, "compliance_frameworks", []),
+    )
+
+
+def _persist_compliance_scan(data: dict, payload: ScanRequest | EndpointScanRequest, principal: Principal) -> None:
+    _apply_compliance(data, payload)
+    _persist_scan(data, payload, principal)
 
 
 def _run_endpoint_scan_payload(
@@ -1234,8 +1807,11 @@ def _run_endpoint_scan_payload(
         job.message = "Analyzing endpoint files"
     report = DSPMDiscoveryEngine(
         ScanConfig(
+            tenant_id=principal.tenant_id,
             server="",
             use_sample_when_empty=False,
+            compliance_enabled=bool(getattr(payload, "compliance_enabled", False)),
+            compliance_frameworks=list(getattr(payload, "compliance_frameworks", []) or []),
             asset_overrides=[
                 {
                     "pattern": item.pattern.strip(),
@@ -1276,6 +1852,7 @@ def _run_endpoint_scan_payload(
             "scan_diagnostics": scanner.last_scan_diagnostics,
         },
     }
+    _apply_compliance(data, payload)
     if job:
         job.progress = 92
         job.message = "Saving endpoint report"
@@ -1356,8 +1933,11 @@ def _run_local_endpoint_scan_payload(
 
     report = DSPMDiscoveryEngine(
         ScanConfig(
+            tenant_id=principal.tenant_id,
             server="",
             use_sample_when_empty=False,
+            compliance_enabled=bool(getattr(payload, "compliance_enabled", False)),
+            compliance_frameworks=list(getattr(payload, "compliance_frameworks", []) or []),
             asset_overrides=[
                 {
                     "pattern": item.pattern.strip(),
@@ -1404,6 +1984,7 @@ def _run_local_endpoint_scan_payload(
             },
         },
     }
+    _apply_compliance(data, payload)
     if job:
         job.progress = 92
         job.message = "Saving local endpoint report"
@@ -1584,6 +2165,7 @@ def _to_config(payload: ConnectionRequest, tenant_id: str) -> ScanConfig:
         domain = secret.get("domain", domain)
 
     return ScanConfig(
+        tenant_id=tenant_id,
         server=server,
         username=username,
         password=password,
@@ -1598,6 +2180,8 @@ def _to_config(payload: ConnectionRequest, tenant_id: str) -> ScanConfig:
         system_filter_enabled=payload.system_filter_enabled,
         include_admin_shares=payload.include_admin_shares,
         inspect_archives=payload.inspect_archives,
+        compliance_enabled=bool(getattr(payload, "compliance_enabled", False)),
+        compliance_frameworks=list(getattr(payload, "compliance_frameworks", []) or []),
         asset_overrides=[
             {
                 "pattern": item.pattern.strip(),

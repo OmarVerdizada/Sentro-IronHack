@@ -1,6 +1,10 @@
 import unittest
+import tempfile
+import zipfile
+from pathlib import Path
 
-from collectors.file_scanner import matches_scan_filters
+from collectors.file_scanner import matches_scan_filters, scan_directory
+from collectors.smb_scanner import SMBConfig
 from collectors.winrm_endpoint_scanner import (
     ENDPOINT_PATH_ALIASES,
     WinRMEndpointConfig,
@@ -39,6 +43,42 @@ class EndpointScopeTests(unittest.TestCase):
                 hidden_filter_enabled=False,
                 system_filter_enabled=True,
             )
+        )
+
+    def test_zip_archive_reports_safety_metadata(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp_dir:
+            archive_path = Path(temp_dir) / "sample.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("notes.txt", "Email address: user@example.com")
+
+            diagnostics: dict = {}
+            records = scan_directory(temp_dir, inspect_archives=True, diagnostics=diagnostics)
+            zip_record = next(item for item in records if item["name"] == "sample.zip")
+
+            self.assertEqual(zip_record["archive_scan_status"], "inspected")
+            self.assertTrue(zip_record["archive_safety"]["zip_bomb_protection"])
+            self.assertEqual(zip_record["archive_safety"]["max_archive_nesting"], 2)
+            self.assertGreaterEqual(diagnostics["archive_entries"], 1)
+
+    def test_zip_entry_scan_reads_beyond_old_preview_limit(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp_dir:
+            archive_path = Path(temp_dir) / "large-entry.zip"
+            marker = "card_number: 4111111111111111"
+            with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("exports/cards.csv", ("x" * (300 * 1024)) + marker)
+
+            records = scan_directory(temp_dir, inspect_archives=True, allowed_extensions=[".csv"], extension_filter_enabled=True)
+            entry = next(item for item in records if item["path"].endswith("::exports/cards.csv"))
+
+            self.assertIn(marker, entry["content"])
+            self.assertEqual(entry["scan_completeness"], "FULL")
+            self.assertFalse(entry["truncated"])
+
+    def test_remote_scanner_defaults_match_local_full_scan_limit(self):
+        self.assertEqual(SMBConfig(server="fileserver").max_read_bytes, 100 * 1024 * 1024)
+        self.assertEqual(
+            WinRMEndpointConfig(host="endpoint-01", username="admin", password="secret").max_read_bytes,
+            100 * 1024 * 1024,
         )
 
     def test_endpoint_aliases_expand_to_bounded_data_scopes(self):

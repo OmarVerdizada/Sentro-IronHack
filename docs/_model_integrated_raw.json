@@ -1,0 +1,292 @@
+{
+  "transcript": [
+    "hello",
+    "what can you do?",
+    "random high finding",
+    "what should I do step by step?",
+    "why do you keep giving the same answer?",
+    "your answer is too long",
+    "is the model working?"
+  ],
+  "results": [
+    {
+      "model": "gemma3n:e4b",
+      "turns": [
+        {
+          "user": "hello",
+          "language": "en",
+          "task_type": "small_talk",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "canned_variant",
+          "fallback_used": true,
+          "latency_ms": 50.0,
+          "answer_preview": "Hello. I am ready to help with DSPM risks and findings."
+        },
+        {
+          "user": "what can you do?",
+          "language": "en",
+          "task_type": "capability",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "capability",
+          "fallback_used": false,
+          "latency_ms": 47.9,
+          "answer_preview": "I can help you understand DSPM scan results, explain findings, prioritize risky files, compare scans, and suggest remediation steps."
+        },
+        {
+          "user": "random high finding",
+          "language": "en",
+          "task_type": "severity_findings_list",
+          "tools_used": [
+            "get_findings_by_severity"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "deterministic_severity",
+          "fallback_used": false,
+          "latency_ms": 2555.5,
+          "answer_preview": "The latest scan has 3 HIGH findings.\nShowing: 1\nScan: scan-intbench\n\n1. hr_payroll.xlsx\nSeverity: HIGH; risk score: 82; detected types: ml_hr_context\nSkan: scan"
+        },
+        {
+          "user": "what should I do step by step?",
+          "language": "en",
+          "task_type": "critical_finding_remediation",
+          "tools_used": [
+            "get_finding_detail"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "critical_finding_remediation",
+          "fallback_used": false,
+          "latency_ms": 56.5,
+          "answer_preview": "Selected HIGH finding:\nhr_payroll.xlsx — HIGH — risk score 82\nRisk types: ml_hr_context\n\nWhat does this finding mean?\nThe file is a sensitive business context ("
+        },
+        {
+          "user": "why do you keep giving the same answer?",
+          "language": "en",
+          "task_type": "repeated_answer_complaint",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "repeated_answer_complaint",
+          "fallback_used": false,
+          "latency_ms": 55.6,
+          "answer_preview": "You are right; repeating the same answer should not happen, and I will vary those replies."
+        },
+        {
+          "user": "your answer is too long",
+          "language": "en",
+          "task_type": "response_too_long_feedback",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "response_too_long_feedback",
+          "fallback_used": false,
+          "latency_ms": 52.3,
+          "answer_preview": "Understood. I will keep the next answers shorter."
+        },
+        {
+          "user": "is the model working?",
+          "language": "en",
+          "task_type": "general",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": null,
+          "fallback_used": false,
+          "latency_ms": 17788.5,
+          "answer_preview": "Yes, the model is functioning. I am responding to your requests and providing information based on the available data. I will strive for concise answers as requ"
+        }
+      ]
+    },
+    {
+      "model": "llama3.1:8b",
+      "turns": [
+        {
+          "user": "hello",
+          "language": "en",
+          "task_type": "small_talk",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "canned_variant",
+          "fallback_used": true,
+          "latency_ms": 37.9,
+          "answer_preview": "Hello. I am ready to help with DSPM risks and findings."
+        },
+        {
+          "user": "what can you do?",
+          "language": "en",
+          "task_type": "capability",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "capability",
+          "fallback_used": false,
+          "latency_ms": 50.5,
+          "answer_preview": "I can help you understand DSPM scan results, explain findings, prioritize risky files, compare scans, and suggest remediation steps."
+        },
+        {
+          "user": "random high finding",
+          "language": "en",
+          "task_type": "severity_findings_list",
+          "tools_used": [
+            "get_findings_by_severity"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "deterministic_severity",
+          "fallback_used": false,
+          "latency_ms": 2584.4,
+          "answer_preview": "The latest scan has 3 HIGH findings.\nShowing: 1\nScan: scan-intbench\n\n1. meeting_notes.docx\nSeverity: HIGH; risk score: 74; detected types: confidential_keyword\n"
+        },
+        {
+          "user": "what should I do step by step?",
+          "language": "en",
+          "task_type": "critical_finding_remediation",
+          "tools_used": [
+            "get_finding_detail"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "critical_finding_remediation",
+          "fallback_used": false,
+          "latency_ms": 75.3,
+          "answer_preview": "Selected HIGH finding:\nmeeting_notes.docx — HIGH — risk score 74\nRisk types: confidential_keyword\n\nWhat does this finding mean?\nThe file is flagged as confident"
+        },
+        {
+          "user": "why do you keep giving the same answer?",
+          "language": "en",
+          "task_type": "repeated_answer_complaint",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "repeated_answer_complaint",
+          "fallback_used": false,
+          "latency_ms": 63.9,
+          "answer_preview": "You are right; repeating the same answer should not happen, and I will vary those replies."
+        },
+        {
+          "user": "your answer is too long",
+          "language": "en",
+          "task_type": "response_too_long_feedback",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "response_too_long_feedback",
+          "fallback_used": false,
+          "latency_ms": 54.2,
+          "answer_preview": "Understood. I will keep the next answers shorter."
+        },
+        {
+          "user": "is the model working?",
+          "language": "en",
+          "task_type": "general",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": null,
+          "fallback_used": false,
+          "latency_ms": 10540.4,
+          "answer_preview": "The model is functioning as expected and responding to queries."
+        }
+      ]
+    },
+    {
+      "model": "phi4-mini",
+      "turns": [
+        {
+          "user": "hello",
+          "language": "en",
+          "task_type": "small_talk",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "canned_variant",
+          "fallback_used": true,
+          "latency_ms": 39.3,
+          "answer_preview": "Hello. I am ready to help with DSPM risks and findings."
+        },
+        {
+          "user": "what can you do?",
+          "language": "en",
+          "task_type": "capability",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "capability",
+          "fallback_used": false,
+          "latency_ms": 51.7,
+          "answer_preview": "I can help you understand DSPM scan results, explain findings, prioritize risky files, compare scans, and suggest remediation steps."
+        },
+        {
+          "user": "random high finding",
+          "language": "en",
+          "task_type": "severity_findings_list",
+          "tools_used": [
+            "get_findings_by_severity"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "deterministic_severity",
+          "fallback_used": false,
+          "latency_ms": 2558.0,
+          "answer_preview": "The latest scan has 3 HIGH findings.\nShowing: 1\nScan: scan-intbench\n\n1. contacts.csv\nSeverity: HIGH; risk score: 78; detected types: email\nSkan: scan-intbench  "
+        },
+        {
+          "user": "what should I do step by step?",
+          "language": "en",
+          "task_type": "critical_finding_remediation",
+          "tools_used": [
+            "get_finding_detail"
+          ],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "critical_finding_remediation",
+          "fallback_used": false,
+          "latency_ms": 54.4,
+          "answer_preview": "Selected HIGH finding:\ncontacts.csv — HIGH — risk score 78\nRisk types: email\n\nWhat does this finding mean?\nThe file contains personal data (PII), creating priva"
+        },
+        {
+          "user": "why do you keep giving the same answer?",
+          "language": "en",
+          "task_type": "repeated_answer_complaint",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "repeated_answer_complaint",
+          "fallback_used": false,
+          "latency_ms": 60.3,
+          "answer_preview": "You are right; repeating the same answer should not happen, and I will vary those replies."
+        },
+        {
+          "user": "your answer is too long",
+          "language": "en",
+          "task_type": "response_too_long_feedback",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": "response_too_long_feedback",
+          "fallback_used": false,
+          "latency_ms": 52.7,
+          "answer_preview": "Understood. I will keep the next answers shorter."
+        },
+        {
+          "user": "is the model working?",
+          "language": "en",
+          "task_type": "general",
+          "tools_used": [],
+          "controlled_verbalizer_called": false,
+          "provider_final_called": false,
+          "final_answer_mode": null,
+          "fallback_used": false,
+          "latency_ms": 8396.7,
+          "answer_preview": "Yes, the model is currently operational and functioning as expected.\n\nTask completed. If you have any further questions or need assistance with another task, fe"
+        }
+      ]
+    }
+  ]
+}
