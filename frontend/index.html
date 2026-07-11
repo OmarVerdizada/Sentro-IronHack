@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/styles.css?v=164" />
+    <link rel="stylesheet" href="/static/styles.css?v=165" />
     <link rel="stylesheet" href="/static/copilot.css?v=2" />
   </head>
   <body class="auth-locked">
@@ -260,15 +260,18 @@
                 <div class="scan-option-stack file-server-options scan-form-wide">
                   <label class="checkbox-row option-tile">
                     <input id="async_scan" name="async_scan" type="checkbox" checked />
-                    <span>Run through async queue</span>
+                    <span class="scan-option-copy">Run through async queue</span>
+                    <span class="scan-option-check" aria-hidden="true"></span>
                   </label>
                   <label class="checkbox-row option-tile">
                     <input id="inspect_archives" name="inspect_archives" type="checkbox" />
-                    <span>Inspect ZIP archive entries</span>
+                    <span class="scan-option-copy">Inspect ZIP archive entries</span>
+                    <span class="scan-option-check" aria-hidden="true"></span>
                   </label>
                   <label class="checkbox-row option-tile">
                     <input id="include_admin_shares" name="include_admin_shares" type="checkbox" />
-                    <span>Include SMB admin shares</span>
+                    <span class="scan-option-copy">Include SMB admin shares</span>
+                    <span class="scan-option-check" aria-hidden="true"></span>
                   </label>
                 </div>
               </section>

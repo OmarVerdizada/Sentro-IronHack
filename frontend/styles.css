@@ -20640,6 +20640,73 @@ body.sidebar-collapsed .app-shell > main {
 }
 .inventory-table .preview-toggle.preview-open .preview-toggle-icon { transform: rotate(180deg) !important; }
 
+/* v165 — scan options use the same selection language as compliance cards. */
+#connection-form .file-server-options .option-tile {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center !important;
+  gap: 12px !important;
+  min-height: 72px;
+  padding: 12px 14px !important;
+  cursor: pointer;
+}
+#connection-form .file-server-options .option-tile input[type="checkbox"] {
+  position: absolute !important;
+  width: 1px !important;
+  min-width: 1px !important;
+  height: 1px !important;
+  margin: 0 !important;
+  opacity: 0;
+  pointer-events: none;
+}
+#connection-form .file-server-options .scan-option-copy {
+  min-width: 0;
+  color: var(--text) !important;
+  font-weight: 650;
+  line-height: 1.35;
+}
+#connection-form .file-server-options .scan-option-check {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, var(--text));
+  border-radius: 999px;
+  background: var(--surface);
+  box-sizing: border-box;
+}
+#connection-form .file-server-options .scan-option-check::after {
+  content: "";
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid var(--surface);
+  border-bottom: 2px solid var(--surface);
+  transform: rotate(-45deg) translate(1px, -1px);
+  opacity: 0;
+}
+#connection-form .file-server-options .option-tile:has(input:checked) .scan-option-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+#connection-form .file-server-options .option-tile:has(input:checked) .scan-option-check::after { opacity: 1; }
+#connection-form .file-server-options .option-tile:has(input:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--accent) 58%, transparent);
+  outline-offset: 2px;
+}
+
+/* Only the file identity column stays frozen. Source must scroll with its row. */
+#inventory-workspace .inventory-table th:nth-child(2),
+#inventory-workspace .inventory-table td:nth-child(2) {
+  position: static !important;
+  left: auto !important;
+  z-index: auto !important;
+  box-shadow: none !important;
+}
+
 /* v161 — final cascade-safe control polish. */
 :root:not([data-theme="dark"]) button.finding-chip.muted-chip {
   border-color: #c4b5fd !important;
