@@ -147,6 +147,14 @@ def _safe_job_error(exc: Exception) -> str:
         return "Scan failed because the credential cannot read one or more selected paths."
     if "connection" in raw or "timed out" in raw or "winrm" in raw:
         return "Scan failed because the target is unreachable or timed out."
+    if "database is locked" in raw or "database table is locked" in raw:
+        return "Scan could not save because the local DSPM database is busy. Wait a few seconds and retry."
+    if "permission denied" in raw or "winerror 5" in raw:
+        return "Scan could not read or save one of the selected paths. Check filesystem permissions and retry."
+    if "no space left" in raw or "disk full" in raw:
+        return "Scan stopped because the backend storage is full. Free disk space and retry."
+    if "no such file" in raw or "cannot find the path" in raw or "winerror 3" in raw:
+        return "Scan path was not found. Verify the local path or file-server target and retry."
     return "Scan failed. Check backend logs for diagnostic details."
 
 

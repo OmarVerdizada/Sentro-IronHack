@@ -109,7 +109,10 @@
     } catch { badge.classList.add("hidden"); }
   }
 
-  launcher.addEventListener("click", open);
+  launcher.addEventListener("click", () => {
+    if (popup.classList.contains("hidden")) open();
+    else close();
+  });
   closeButton.addEventListener("click", close);
   expandButton.addEventListener("click", () => popup.classList.toggle("fullscreen"));
   input.addEventListener("input", () => { send.disabled = !input.value.trim(); input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; });

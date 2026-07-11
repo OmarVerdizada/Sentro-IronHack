@@ -1769,17 +1769,30 @@ def export_dlp_policy(payload: ScanRequest, principal: Principal = Depends(requi
 def _persist_scan(data: dict, payload: ScanRequest | EndpointScanRequest, principal: Principal) -> None:
     scan_id = save_scan_history(principal.tenant_id, data)
     data["scan_id"] = scan_id
-    alerts = evaluate_alerts(principal.tenant_id, data)
-    data["alerts"] = alerts
+    warnings: list[dict] = []
+    try:
+        data["alerts"] = evaluate_alerts(principal.tenant_id, data)
+    except Exception as exc:
+        data["alerts"] = []
+        warnings.append({"stage": "alerts", "error": type(exc).__name__})
     if payload.save_report:
-        report_id = str(data.get("scan_id") or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"))
-        generate_report(data, REPORT_DIR / f"{principal.tenant_id}_{report_id}.json")
+        try:
+            report_id = str(data.get("scan_id") or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"))
+            generate_report(data, REPORT_DIR / f"{principal.tenant_id}_{report_id}.json")
+        except Exception as exc:
+            warnings.append({"stage": "report_export", "error": type(exc).__name__})
     try:
         from backend.copilot.insight_hooks import on_scan_complete
 
         on_scan_complete(principal.tenant_id, scan_id)
     except Exception as exc:
-        audit(principal.tenant_id, principal.subject, "copilot.insights_failed", {"scan_id": scan_id, "error": type(exc).__name__})
+        warnings.append({"stage": "copilot_insights", "error": type(exc).__name__})
+    if warnings:
+        data["scan_warnings"] = warnings
+        try:
+            audit(principal.tenant_id, principal.subject, "scan.secondary_operations_degraded", {"scan_id": scan_id, "warnings": warnings})
+        except Exception:
+            pass
 
 
 def _apply_compliance(data: dict, payload: ScanRequest | EndpointScanRequest) -> dict:
