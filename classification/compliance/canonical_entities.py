@@ -55,6 +55,15 @@ def apply_canonical_entity_registry(findings: list[dict], file_obj: dict) -> lis
     entities: dict[str, dict] = {}
     tenant_id = str(file_obj.get("tenant_id") or file_obj.get("tenant") or "default")
     for finding in findings:
+        # Tenant keyword overlays and context-only PCI/NIST observations are
+        # routing evidence, not detected values. Registering them as entities
+        # creates framework-specific duplicates of the real canonical value.
+        if (
+            finding.get("scope_candidate") is False
+            or str(finding.get("custom_rule_mode") or finding.get("protection_state") or "").upper() == "CONTEXT_ONLY"
+            or str(finding.get("finding_role") or "").lower() == "custom_context_observation"
+        ):
+            continue
         entity_type = canonical_entity_type_for_finding(finding)
         if not entity_type:
             continue

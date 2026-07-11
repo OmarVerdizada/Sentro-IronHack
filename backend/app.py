@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import os
@@ -7,6 +8,7 @@ import platform
 import re
 import socket
 import time
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from backend.alerts import evaluate_alerts
+from backend.copilot.router import router as copilot_router
+from backend.copilot.session_context import session_context_sweeper
 from backend.compliance_service import enrich_report_with_compliance, normalize_framework_ids
 from backend.finding_contracts import build_nist_finding_detail, get_finding_display_name, normalize_framework_id
 from backend.jobs import cancel_job, cleanup_jobs, create_job, create_scan_job, get_job
@@ -128,6 +132,18 @@ IS_PRODUCTION = ENVIRONMENT in {"prod", "production"}
 REPORT_DIR = Path(os.getenv("DSPM_REPORT_DIR", BASE_DIR / "data" / "reports")).resolve()
 REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
+
+@asynccontextmanager
+async def app_lifespan(_: FastAPI):
+    sweeper = asyncio.create_task(session_context_sweeper())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        with suppress(asyncio.CancelledError):
+            await sweeper
+
+
 app = FastAPI(
     title="DSPM DLP Discovery API",
     description="Discovers sensitive data on AD file servers and produces DLP-ready risk context.",
@@ -135,6 +151,7 @@ app = FastAPI(
     docs_url=None if IS_PRODUCTION else "/docs",
     redoc_url=None if IS_PRODUCTION else "/redoc",
     openapi_url=None if IS_PRODUCTION else "/openapi.json",
+    lifespan=app_lifespan,
 )
 
 if TRUSTED_HOSTS:
@@ -149,6 +166,7 @@ app.add_middleware(
 )
 
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+app.include_router(copilot_router)
 if (LANDING_DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=LANDING_DIST / "assets"), name="landing-assets")
 
@@ -1756,6 +1774,12 @@ def _persist_scan(data: dict, payload: ScanRequest | EndpointScanRequest, princi
     if payload.save_report:
         report_id = str(data.get("scan_id") or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"))
         generate_report(data, REPORT_DIR / f"{principal.tenant_id}_{report_id}.json")
+    try:
+        from backend.copilot.insight_hooks import on_scan_complete
+
+        on_scan_complete(principal.tenant_id, scan_id)
+    except Exception as exc:
+        audit(principal.tenant_id, principal.subject, "copilot.insights_failed", {"scan_id": scan_id, "error": type(exc).__name__})
 
 
 def _apply_compliance(data: dict, payload: ScanRequest | EndpointScanRequest) -> dict:

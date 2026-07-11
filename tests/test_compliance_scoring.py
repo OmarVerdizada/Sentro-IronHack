@@ -56,6 +56,32 @@ class ComplianceScoringTests(unittest.TestCase):
         self.assertFalse(enriched["compliance_summary"]["enabled"])
         self.assertNotIn("compliance", enriched["files"][0])
 
+    def test_disabled_compliance_strips_framework_only_results_but_keeps_generic_findings(self):
+        report = {
+            "files": [{
+                "name": "mixed.txt",
+                "compliance": {"matched_frameworks": ["gdpr"]},
+                "findings": [
+                    {"type": "email", "risk": "MEDIUM", "framework": "generic", "framework_mappings": ["GDPR"]},
+                    {"type": "gdpr_full_name", "framework": "gdpr"},
+                    {"type": "pci_chd_pan", "framework": "pci_dss"},
+                    {"type": "nist_privacy_pii_type_01", "framework": "nist_sp800_60_enterprise"},
+                ],
+            }],
+            "gdpr_report": {"stale": True},
+            "pci_scope_summary": {"stale": True},
+            "nist_sp800_60_enterprise_report": {"stale": True},
+        }
+
+        enriched = enrich_report_with_compliance(report, False, ["gdpr", "pci_dss", "nist_sp800_60_enterprise"])
+
+        self.assertEqual([finding["type"] for finding in enriched["files"][0]["findings"]], ["email"])
+        self.assertEqual(enriched["files"][0]["findings"][0]["framework_mappings"], [])
+        self.assertNotIn("compliance", enriched["files"][0])
+        self.assertNotIn("gdpr_report", enriched)
+        self.assertNotIn("pci_scope_summary", enriched)
+        self.assertNotIn("nist_sp800_60_enterprise_report", enriched)
+
     def test_gdpr_scoring_varies_by_evidence_and_exposure(self):
         profiles = selected_profiles(["gdpr"])
         low_signal = {

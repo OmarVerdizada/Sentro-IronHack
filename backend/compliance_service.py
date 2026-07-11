@@ -48,8 +48,14 @@ def enrich_report_with_compliance(report: dict, enabled: bool, frameworks: Itera
     framework_ids = normalize_framework_ids(frameworks)
     if not enabled or not framework_ids:
         for file_obj in report.get("files") or []:
-            for finding in file_obj.get("findings") or []:
+            file_obj.pop("compliance", None)
+            file_obj["findings"] = [finding for finding in file_obj.get("findings") or [] if not _is_framework_only_finding(finding)]
+            for finding in file_obj["findings"]:
+                _strip_compliance_projection(finding)
                 finding["display_name"] = finding.get("display_name") or get_finding_display_name(finding)
+            for entity in file_obj.get("canonical_entities") or []:
+                entity["framework_mappings"] = []
+                entity["framework_mapping_details"] = []
         report["compliance_summary"] = {
             "enabled": False,
             "selected_frameworks": [],
@@ -69,6 +75,7 @@ def enrich_report_with_compliance(report: dict, enabled: bool, frameworks: Itera
         }
         report.pop("pci_scope_summary", None)
         report.pop("gdpr_report", None)
+        report.pop("nist_sp800_60_enterprise_report", None)
         return report
 
     profiles = selected_profiles(framework_ids)
@@ -89,6 +96,34 @@ def enrich_report_with_compliance(report: dict, enabled: bool, frameworks: Itera
     if "nist_sp800_60_enterprise" in framework_ids:
         report["nist_sp800_60_enterprise_report"] = build_nist_sp800_60_report(files)
     return report
+
+
+def _is_framework_only_finding(finding: dict) -> bool:
+    """Identify findings emitted only by an opted-in compliance detector."""
+    framework = str(finding.get("framework") or "").strip().lower().replace("-", "_")
+    finding_type = str(finding.get("type") or finding.get("rule_id") or "").strip().lower()
+    category = str(finding.get("category_id") or finding.get("category") or "").strip().lower()
+    return (
+        framework in {"gdpr", "pci_dss", "nist_sp800_60_enterprise"}
+        or finding_type.startswith(("gdpr_", "pci_", "nist_"))
+        or category.startswith(("gdpr_", "pci_", "nist_"))
+    )
+
+
+def _strip_compliance_projection(finding: dict) -> None:
+    """Keep generic detection evidence while removing opt-in framework labels."""
+    finding["framework"] = "generic"
+    finding["frameworks"] = []
+    finding["framework_mappings"] = []
+    finding["entity_framework_mapping_details"] = []
+    for key in (
+        "gdpr_article_mappings",
+        "requirement_mappings",
+        "pci_requirements",
+        "nist_mappings",
+        "framework_mapping",
+    ):
+        finding.pop(key, None)
 
 
 def evaluate_file(file_obj: dict, profiles: list[dict]) -> dict:

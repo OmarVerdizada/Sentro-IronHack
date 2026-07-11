@@ -1753,9 +1753,14 @@ function isSecretFinding(finding = {}) {
 }
 
 function selectedFrameworkScope() {
-  const fromReport = latestReport?.compliance_summary?.selected_frameworks || latestReport?.compliance_summary?.selected_framework_ids || [];
+  const complianceSummary = latestReport?.compliance_summary;
+  if (complianceSummary && complianceSummary.enabled === false) return [];
+  const fromReport = complianceSummary?.selected_frameworks || complianceSummary?.selected_framework_ids || [];
+  if (fromReport.length) {
+    return [...new Set(fromReport.map(normalizeFrameworkId).filter((item) => item && item !== "generic"))];
+  }
   const fromPayload = readPayload().compliance_frameworks || [];
-  return [...new Set([...(fromReport || []), ...(fromPayload || [])].map(normalizeFrameworkId).filter((item) => item && item !== "generic"))];
+  return [...new Set(fromPayload.map(normalizeFrameworkId).filter((item) => item && item !== "generic"))];
 }
 
 function normalizeFrameworkId(value = "") {
@@ -1792,6 +1797,7 @@ function allFindingFrameworks(finding = {}) {
 }
 
 function findingFrameworks(finding = {}, { scoped = true } = {}) {
+  if (latestReport?.compliance_summary?.enabled === false) return [];
   const frameworks = allFindingFrameworks(finding);
   if (!scoped) return frameworks;
   const selected = selectedFrameworkScope();
@@ -1997,14 +2003,14 @@ function renderRows(files) {
       const fileInfoId = `file-info-${Math.abs(hashString(key))}`;
       const rowFrameworkClass = "";
       const copyPathButton = path
-        ? `<button type="button" class="icon-mini-btn copy-path-btn" data-copy-text="${escapeHtml(path)}" title="Copy path" aria-label="Copy file path">Copy</button>`
+        ? `<button type="button" class="icon-mini-btn copy-path-btn" data-copy-text="${escapeHtml(path)}" title="Copy full path" aria-label="Copy full file path"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"></path></svg><span>Copy path</span></button>`
         : "";
 
       return `
         <tr class="${flash} severity-row ${level} ${escapeHtml(rowFrameworkClass)}" data-file-key="${escapeHtml(key)}">
           <td>
             <div class="file-title polished-file-title">
-              <button type="button" class="preview-toggle" data-preview="${escapeHtml(key)}" title="Show file preview" aria-label="Show file preview"><span class="preview-toggle-icon" aria-hidden="true"></span></button>
+              <button type="button" class="preview-toggle" data-preview="${escapeHtml(key)}" title="Show file preview" aria-label="Show file preview"><svg class="preview-toggle-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16"></path><path d="M8.5 12h7"></path><path d="M10 16.5h4"></path></svg></button>
               <button type="button" class="file-info-toggle" aria-expanded="false" aria-controls="${escapeHtml(fileInfoId)}" title="Show file metadata">
                 <span class="file-path">${escapeHtml(file.name || file.path || "Unknown file")}</span>
               </button>
@@ -2935,8 +2941,8 @@ function renderComplianceKeywordLibraryPanel(item) {
         <button type="button" class="secondary-btn mini-btn" data-keyword-action="export-csv">Export CSV</button>
         <button type="button" class="secondary-btn mini-btn" data-keyword-action="template">Download template</button>
       </div>
-      <div id="keyword-import-status" class="keyword-import-status">${library.framework ? "Ready for import/export." : "Keyword library will load after sign-in."}</div>
-      <div id="keyword-import-preview" class="keyword-import-preview hidden"></div>
+      <div class="keyword-import-status" data-keyword-import-status>${library.framework ? "Ready for import/export." : "Keyword library will load after sign-in."}</div>
+      <div class="keyword-import-preview hidden" data-keyword-import-preview></div>
       <div class="keyword-import-guide">
         <div>
           <strong>TXT import</strong>
@@ -3248,8 +3254,8 @@ async function reloadComplianceKeywordLibraryInPlace(framework = "gdpr") {
   });
 }
 
-function setKeywordImportStatus(message, tone = "") {
-  const status = document.querySelector("#keyword-import-status");
+function setKeywordImportStatus(message, tone = "", panel = document) {
+  const status = panel?.querySelector("[data-keyword-import-status]") || document.querySelector("[data-keyword-import-status]");
   if (!status) return;
   status.textContent = message;
   status.className = `keyword-import-status ${tone}`.trim();
@@ -3298,7 +3304,7 @@ async function readKeywordImportPayload(panel) {
       ? parsed.rules.map((rule) => {
           const groups = rule.detection?.keyword_groups || {};
           return {
-            framework: parsed.framework || settings.framework,
+            framework: settings.framework,
             language: parsed.language || settings.language,
             category: rule.category_id || rule.category || settings.category,
             type: rule.type,
@@ -3315,7 +3321,7 @@ async function readKeywordImportPayload(panel) {
         }).filter((group) => group.type)
       : [];
     return {
-      framework: parsed.framework || settings.framework,
+      framework: settings.framework,
       language: parsed.language || settings.language,
       mode: parsed.mode || settings.mode || "merge",
       keywords: parsed.keywords || parsed.groups || nistRuleOverlays,
@@ -3421,9 +3427,9 @@ async function handleKeywordAction(action, panel) {
         await reloadComplianceKeywordLibraryInPlace(payload.framework || "gdpr");
         showToast(unknown ? "Keyword import needs review" : "Keywords imported", summary, unknown ? "warning" : "success");
       } else {
-        setKeywordImportStatus(`Preview: ${summary}`, unknown ? "warning" : "");
+        setKeywordImportStatus(`Preview: ${summary}`, unknown ? "warning" : "", panel);
       }
-      renderKeywordImportPreview(result, document);
+      renderKeywordImportPreview(result, panel);
       return;
     }
     if (action === "template") {
@@ -3435,7 +3441,7 @@ async function handleKeywordAction(action, panel) {
         template = buildKeywordTemplate(settings.framework);
       }
       downloadFile(`${frameworkExportName(settings.framework)}_keyword_template.json`, JSON.stringify(template, null, 2), "application/json;charset=utf-8");
-      setKeywordImportStatus("Template downloaded.");
+      setKeywordImportStatus("Template downloaded.", "", panel);
       renderKeywordImportPreview({ groups: template.keywords || [], new_terms: (template.keywords || []).reduce((total, group) => total + (group.terms || []).length, 0) }, panel);
       return;
     }
@@ -3443,16 +3449,16 @@ async function handleKeywordAction(action, panel) {
       const settings = keywordPanelPayload(panel);
       const format = action === "export-csv" ? "csv" : "json";
       await exportComplianceKeywords(settings.framework, "", format);
-      setKeywordImportStatus(`Exported ${format.toUpperCase()}.`);
+      setKeywordImportStatus(`Exported ${format.toUpperCase()}.`, "", panel);
     }
   } catch (error) {
-    setKeywordImportStatus(error.message, "danger");
+    setKeywordImportStatus(error.message, "danger", panel);
     renderKeywordImportPreview(null, panel);
   }
 }
 
 function renderKeywordImportPreview(result, panel = document) {
-  const preview = panel?.querySelector("#keyword-import-preview") || document.querySelector("#keyword-import-preview");
+  const preview = panel?.querySelector("[data-keyword-import-preview]") || document.querySelector("[data-keyword-import-preview]");
   if (!preview) return;
   const groups = result?.groups || [];
   if (!groups.length) {
@@ -6209,7 +6215,7 @@ function renderAudit(events) {
         <tr>
           <td><span class="timestamp-cell">${escapeHtml(getFriendlyTimestamp(getItemTimestampValue(event)))}</span><small>${escapeHtml(getItemTimestampValue(event))}</small></td>
           <td>${escapeHtml(event.actor || "")}</td>
-          <td class="file-path">${escapeHtml(event.action || "")}</td>
+          <td class="file-path"><span class="audit-action" data-action="${escapeHtml(event.action || "")}">${escapeHtml(event.action || "")}</span></td>
           <td><code>${escapeHtml(JSON.stringify(event.detail || {}))}</code></td>
         </tr>
       `
