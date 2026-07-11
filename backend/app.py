@@ -1213,6 +1213,7 @@ def scan(payload: ScanRequest, principal: Principal = Depends(require_role("anal
     try:
         if not _is_local_endpoint_host(payload.server):
             _validate_scan_target(payload.server)
+        _prepare_local_scan_data(payload)
         if payload.async_scan:
             job = create_scan_job(principal.tenant_id, _to_config(payload, principal.tenant_id), lambda data: _persist_compliance_scan(data, payload, principal))
             audit(principal.tenant_id, principal.subject, "scan.queued", {"job_id": job.id, "server": _safe_target_label(payload.server)})
@@ -1597,15 +1598,25 @@ def _safe_operation_error(message: str, exc: Exception) -> HTTPException:
     lowered = raw.lower()
     code = "operation_failed"
     hint = "Check the target, credentials, and scan scope, then retry."
-    if "pywinrm" in lowered:
+    if isinstance(exc, FileNotFoundError) or "no such file or directory" in lowered or "cannot find the path" in lowered:
+        code = "scan_path_not_found"
+        message = "Scan path was not found"
+        hint = "Generate the synthetic dataset or select an existing local folder, SMB share, or endpoint path, then retry."
+    elif "pysmb" in lowered:
+        code = "missing_dependency"
+        hint = "Install requirements.txt on the DSPM backend host before running SMB file-server scans."
+    elif "pywinrm" in lowered:
         code = "missing_dependency"
         hint = "Install requirements.txt on the DSPM backend host before running WinRM endpoint scans."
     elif "access denied" in lowered or "unauthorized" in lowered:
         code = "access_denied"
         hint = "Use a credential that is local admin on the target and can read the selected paths."
-    elif "winrm" in lowered or "connection" in lowered or "timed out" in lowered:
+    elif "winrm" in lowered:
         code = "endpoint_unreachable"
         hint = "Verify WinRM service, firewall, DNS/IP reachability, and the credential."
+    elif "smb" in lowered or "connection" in lowered or "timed out" in lowered:
+        code = "file_server_unreachable"
+        hint = "Verify the file-server name/IP, TCP 445 reachability, share access, domain, and credential."
     elif "cancel" in lowered:
         code = "scan_cancelled"
         hint = "The scan was cancelled by the user."
@@ -2214,6 +2225,24 @@ def _to_config(payload: ConnectionRequest, tenant_id: str) -> ScanConfig:
             if item.pattern.strip()
         ],
     )
+
+
+def _prepare_local_scan_data(payload: ConnectionRequest) -> None:
+    """Make the built-in synthetic scan work on a fresh checkout.
+
+    Custom local paths are never created implicitly; those return a useful,
+    actionable API error instead of the former generic "Scan failed" message.
+    """
+    if payload.server.strip():
+        return
+    relative_path = payload.local_path.strip() or "enterprise_test_data"
+    target = (BASE_DIR / relative_path).resolve()
+    if target.exists():
+        return
+    if relative_path.replace("\\", "/").strip("/") == "enterprise_test_data":
+        generate_enterprise_test_data(target, 10)
+        return
+    raise FileNotFoundError(f"Local scan path does not exist: {relative_path}")
 
 
 def _to_endpoint_config(payload: EndpointScanRequest, tenant_id: str) -> WinRMEndpointConfig:

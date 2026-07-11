@@ -1984,12 +1984,177 @@ tbody tr.row-flash {
 .toast-host {
   position: fixed;
   right: 22px;
-  bottom: 22px;
-  z-index: 80;
+  /* Keep notifications clear of the 58px AI Copilot launcher. */
+  bottom: 96px;
+  z-index: 10001;
   display: grid;
   gap: 10px;
   width: min(360px, calc(100vw - 32px));
   pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .toast-host {
+    right: 12px;
+    bottom: 84px;
+    width: calc(100vw - 24px);
+  }
+}
+
+/* v138.1 — targeted UI consistency and accessibility polish. */
+:root:not([data-theme="dark"]) button.finding-chip.muted-chip {
+  border-color: #c4b5fd !important;
+  background: #ede9fe !important;
+  color: #5b21b6 !important;
+  box-shadow: inset 0 0 0 1px rgba(91, 33, 182, .04) !important;
+}
+
+.compliance-framework-card .compliance-framework-check {
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 24px !important;
+  flex: 0 0 24px !important;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+}
+
+#connection-form .demo-data-ico {
+  display: grid !important;
+  place-items: center !important;
+  align-self: center;
+  padding: 0 !important;
+}
+#connection-form .demo-data-ico svg {
+  display: block;
+  width: 19px !important;
+  height: 19px !important;
+  margin: 0 !important;
+}
+
+#tab-history .history-filter-shell,
+#tab-security .audit-filter-shell {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center;
+  min-width: 176px;
+}
+#tab-history .history-filter-shell .dropdown-ico,
+#tab-security .audit-filter-shell .dropdown-ico {
+  left: auto !important;
+  right: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+#tab-history .history-filter-shell select,
+#tab-security .audit-filter-shell select {
+  width: 100%;
+  min-width: 176px;
+  padding-left: 13px !important;
+  padding-right: 38px !important;
+  appearance: none;
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+
+/* File names are interactive text, not code pills. Remove the legacy dark block. */
+.inventory-table .file-info-toggle .file-path,
+:root[data-theme="dark"] .inventory-table .file-info-toggle .file-path {
+  background: transparent !important;
+  background-image: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Use the same official rotor mark as the public SENTRO landing page. */
+.sidebar .brand-mark.brand-official,
+:root:not([data-theme="dark"]) .sidebar .brand-mark.brand-official {
+  width: 34px;
+  height: 34px;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.sidebar .brand-mark.brand-official svg {
+  width: 34px;
+  height: 34px;
+  overflow: visible;
+  fill: none;
+  stroke: none;
+  filter: drop-shadow(0 0 7px rgba(74, 124, 255, .34));
+}
+.sidebar .brand-mark.brand-official svg path:first-child { fill: url(#dashboard-logo-blade); }
+.sidebar .brand-mark.brand-official .sentro-ring-track {
+  fill: none;
+  stroke: #1a2c5a;
+  stroke-width: 6;
+}
+.sidebar .brand-mark.brand-official .sentro-ring {
+  fill: none;
+  stroke: url(#dashboard-logo-blue);
+  stroke-width: 3;
+}
+.sidebar .brand-mark.brand-official .sentro-blades {
+  fill: url(#dashboard-logo-blade);
+  stroke: none;
+}
+.sidebar .brand-mark.brand-official .sentro-core { fill: url(#dashboard-logo-blue); }
+.sidebar .brand-mark.brand-official .sentro-highlight { fill: #e7f0ff; }
+
+/* Inventory preview controls mirror the compliance selector's stable circle. */
+.inventory-table .preview-toggle,
+:root[data-theme="dark"] .inventory-table .preview-toggle {
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  flex: 0 0 30px !important;
+  padding: 0 !important;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, var(--text)) !important;
+  border-radius: 999px !important;
+  background: var(--surface) !important;
+  color: var(--muted) !important;
+  box-shadow: none !important;
+  transform: none !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  align-self: flex-start;
+}
+.inventory-table .preview-toggle:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface)) !important;
+}
+.inventory-table .preview-toggle.preview-open,
+:root[data-theme="dark"] .inventory-table .preview-toggle.preview-open {
+  border-color: var(--accent) !important;
+  background: var(--accent) !important;
+  color: var(--surface) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent) !important;
+}
+.inventory-table .preview-toggle-icon {
+  width: 15px !important;
+  height: 15px !important;
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 2.25 !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: none !important;
+  transition: transform .16s ease !important;
+}
+.inventory-table .preview-toggle.preview-open .preview-toggle-icon {
+  transform: rotate(180deg) !important;
 }
 
 .toast {
@@ -20405,4 +20570,141 @@ body.sidebar-collapsed .app-shell > main {
 @media (max-width: 620px) {
   #inventory-workspace .risk-filter-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inventory-table .copy-path-btn span { display: none; }
+}
+
+/* v164 — cascade-safe brand and inventory disclosure controls. */
+.sidebar .brand-mark.brand-official,
+:root:not([data-theme="dark"]) .sidebar .brand-mark.brand-official {
+  width: 34px;
+  height: 34px;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.sidebar .brand-mark.brand-official svg {
+  width: 34px;
+  height: 34px;
+  overflow: visible;
+  fill: none;
+  stroke: none;
+  filter: drop-shadow(0 0 7px rgba(74, 124, 255, .34));
+}
+.sidebar .brand-mark.brand-official svg path:first-child { fill: url(#dashboard-logo-blade); }
+.sidebar .brand-mark.brand-official .sentro-ring-track { fill: none; stroke: #1a2c5a; stroke-width: 6; }
+.sidebar .brand-mark.brand-official .sentro-ring { fill: none; stroke: url(#dashboard-logo-blue); stroke-width: 3; }
+.sidebar .brand-mark.brand-official .sentro-blades { fill: url(#dashboard-logo-blade); stroke: none; }
+.sidebar .brand-mark.brand-official .sentro-core { fill: url(#dashboard-logo-blue); }
+.sidebar .brand-mark.brand-official .sentro-highlight { fill: #e7f0ff; }
+
+.inventory-table .preview-toggle,
+:root[data-theme="dark"] .inventory-table .preview-toggle {
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  flex: 0 0 30px !important;
+  padding: 0 !important;
+  border: 1px solid color-mix(in srgb, var(--line) 76%, var(--text)) !important;
+  border-radius: 999px !important;
+  background: var(--surface) !important;
+  color: var(--muted) !important;
+  box-shadow: none !important;
+  transform: none !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  align-self: flex-start;
+}
+.inventory-table .preview-toggle:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface)) !important;
+}
+.inventory-table .preview-toggle.preview-open,
+:root[data-theme="dark"] .inventory-table .preview-toggle.preview-open {
+  border-color: var(--accent) !important;
+  background: var(--accent) !important;
+  color: var(--surface) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent) !important;
+}
+.inventory-table .preview-toggle-icon {
+  width: 15px !important;
+  height: 15px !important;
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 2.25 !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: none !important;
+  transition: transform .16s ease !important;
+}
+.inventory-table .preview-toggle.preview-open .preview-toggle-icon { transform: rotate(180deg) !important; }
+
+/* v161 — final cascade-safe control polish. */
+:root:not([data-theme="dark"]) button.finding-chip.muted-chip {
+  border-color: #c4b5fd !important;
+  background: #ede9fe !important;
+  color: #5b21b6 !important;
+  box-shadow: inset 0 0 0 1px rgba(91, 33, 182, .04) !important;
+}
+
+.compliance-framework-card .compliance-framework-check {
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 24px !important;
+  flex: 0 0 24px !important;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+}
+
+#connection-form .demo-data-ico {
+  display: grid !important;
+  place-items: center !important;
+  align-self: center;
+  padding: 0 !important;
+}
+#connection-form .demo-data-ico svg {
+  display: block;
+  width: 19px !important;
+  height: 19px !important;
+  margin: 0 !important;
+}
+
+#tab-history .history-filter-shell,
+#tab-security .audit-filter-shell {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center;
+  min-width: 176px;
+}
+#tab-history .history-filter-shell .dropdown-ico,
+#tab-security .audit-filter-shell .dropdown-ico {
+  position: absolute;
+  left: auto !important;
+  right: 12px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+  z-index: 1;
+}
+#tab-history .history-filter-shell select,
+#tab-security .audit-filter-shell select {
+  width: 100%;
+  min-width: 176px;
+  padding-left: 13px !important;
+  padding-right: 38px !important;
+  appearance: none;
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
 }

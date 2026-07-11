@@ -536,7 +536,7 @@ async function readErrorMessage(response) {
     const data = JSON.parse(message);
     if (typeof data.detail === "string") return data.detail;
     if (data.detail && typeof data.detail === "object") {
-      return [data.detail.message, data.detail.code, data.detail.hint].filter(Boolean).join(" - ");
+      return [data.detail.message, data.detail.hint].filter(Boolean).join(" — ");
     }
     return "Request failed.";
   } catch {
@@ -2010,7 +2010,7 @@ function renderRows(files) {
         <tr class="${flash} severity-row ${level} ${escapeHtml(rowFrameworkClass)}" data-file-key="${escapeHtml(key)}">
           <td>
             <div class="file-title polished-file-title">
-              <button type="button" class="preview-toggle" data-preview="${escapeHtml(key)}" title="Show file preview" aria-label="Show file preview"><svg class="preview-toggle-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16"></path><path d="M8.5 12h7"></path><path d="M10 16.5h4"></path></svg></button>
+              <button type="button" class="preview-toggle" data-preview="${escapeHtml(key)}" title="Show file preview" aria-label="Show file preview" aria-expanded="false"><svg class="preview-toggle-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9.5 5 5 5-5"></path></svg></button>
               <button type="button" class="file-info-toggle" aria-expanded="false" aria-controls="${escapeHtml(fileInfoId)}" title="Show file metadata">
                 <span class="file-path">${escapeHtml(file.name || file.path || "Unknown file")}</span>
               </button>
@@ -6868,7 +6868,9 @@ resultsBody.addEventListener("click", (event) => {
 
   const isHidden = panel.classList.toggle("hidden");
   button.classList.toggle("preview-open", !isHidden);
+  button.setAttribute("aria-expanded", String(!isHidden));
   button.setAttribute("aria-label", isHidden ? "Show file preview" : "Hide file preview");
+  button.title = isHidden ? "Show file preview" : "Hide file preview";
 });
 
 detailDrawer.addEventListener("click", (event) => {

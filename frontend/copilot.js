@@ -2,6 +2,7 @@
   const launcher = document.querySelector("#copilot-launcher");
   const popup = document.querySelector("#copilot-popup");
   const closeButton = document.querySelector("#copilot-close-btn");
+  const newButton = document.querySelector("#copilot-new-btn");
   const expandButton = document.querySelector("#copilot-expand-btn");
   const form = document.querySelector("#copilot-form");
   const input = document.querySelector("#copilot-input");
@@ -43,6 +44,8 @@
   function open() {
     popup.classList.remove("hidden");
     launcher.setAttribute("aria-expanded", "true");
+    launcher.setAttribute("aria-label", "Close AI Copilot");
+    launcher.title = "Close AI Copilot";
     input.focus();
     loadInsights();
   }
@@ -50,6 +53,20 @@
     popup.classList.add("hidden");
     popup.classList.remove("fullscreen");
     launcher.setAttribute("aria-expanded", "false");
+    launcher.setAttribute("aria-label", "Open AI Copilot");
+    launcher.title = "AI Copilot";
+  }
+  function resetConversation() {
+    if (controller) controller.abort();
+    conversationId = "";
+    sessionStorage.removeItem(conversationKey);
+    messages.querySelectorAll(".copilot-message").forEach((item) => item.remove());
+    empty?.classList.remove("hidden");
+    meta.innerHTML = "<span>New conversation · grounded in your latest authorized scan</span>";
+    input.value = "";
+    input.style.height = "auto";
+    setBusy(false);
+    input.focus();
   }
   function addMessage(role, text, extra = "") {
     empty?.classList.add("hidden");
@@ -113,6 +130,7 @@
     if (popup.classList.contains("hidden")) open();
     else close();
   });
+  newButton?.addEventListener("click", resetConversation);
   closeButton.addEventListener("click", close);
   expandButton.addEventListener("click", () => popup.classList.toggle("fullscreen"));
   input.addEventListener("input", () => { send.disabled = !input.value.trim(); input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 120)}px`; });

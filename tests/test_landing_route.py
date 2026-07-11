@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.app import FRONTEND_DIR, LANDING_DIST, _persist_scan, app
+from backend.app import FRONTEND_DIR, LANDING_DIST, ConnectionRequest, _persist_scan, _prepare_local_scan_data, app
 from backend.security import Principal
 
 
@@ -33,6 +33,25 @@ class LandingRouteTests(unittest.TestCase):
 
         self.assertIn('if (popup.classList.contains("hidden")) open();', script)
         self.assertIn("else close();", script)
+
+    def test_toasts_are_positioned_above_the_copilot_launcher(self):
+        styles = (FRONTEND_DIR / "styles.css").read_text(encoding="utf-8")
+
+        toast_rule = styles[styles.index(".toast-host {"):styles.index(".toast {", styles.index(".toast-host {"))]
+        self.assertIn("bottom: 96px", toast_rule)
+        self.assertIn("z-index: 10001", toast_rule)
+
+    @patch("backend.app.generate_enterprise_test_data")
+    @patch("backend.app.Path.exists", return_value=False)
+    def test_missing_default_synthetic_dataset_is_generated_automatically(self, _exists, generate):
+        _prepare_local_scan_data(ConnectionRequest())
+
+        generate.assert_called_once()
+
+    @patch("backend.app.Path.exists", return_value=False)
+    def test_missing_custom_local_path_is_reported(self, _exists):
+        with self.assertRaisesRegex(FileNotFoundError, "Local scan path does not exist"):
+            _prepare_local_scan_data(ConnectionRequest(local_path="missing-custom-scan-folder"))
 
     @patch("backend.app.audit")
     @patch("backend.app.generate_report", side_effect=OSError("disk full"))
