@@ -331,6 +331,13 @@ class WinRMEndpointConfig:
     inspect_archives: bool = False
 
 
+@dataclass(slots=True)
+class _WinRMCommandResult:
+    status_code: int
+    std_out: bytes
+    std_err: bytes
+
+
 class WinRMEndpointScanner:
     def __init__(self, config: WinRMEndpointConfig):
         self.config = config
@@ -434,11 +441,16 @@ class WinRMEndpointScanner:
             read_acl=self.config.read_acl,
             inspect_archives=self.config.inspect_archives,
         )
-        result = self._run_ps_file(ps_script)
+        result = self._run_ps_file_for_json(ps_script)
         if result.status_code != 0:
             raise ConnectionError(_clean_error(result.std_err) or f"WinRM scan failed on {self.config.host}")
 
-        raw_records = _read_json(result.std_out)
+        try:
+            raw_records = _read_json(result.std_out)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                "WinRM scan returned incomplete or invalid JSON. The endpoint output may have been truncated during transfer."
+            ) from exc
         if raw_records is None:
             self.last_scan_diagnostics = {}
             return []
@@ -593,6 +605,28 @@ class WinRMEndpointScanner:
             raise last_error
         raise RuntimeError("No endpoint host candidate was available for WinRM connection.")
 
+    def _run_ps_file_for_json(self, script: str):
+        try:
+            import winrm
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("Missing dependency 'pywinrm'. Install requirements.txt before WinRM endpoint scans.") from exc
+
+        if not self.config.use_ssl and __import__("os").getenv("DSPM_REQUIRE_WINRM_SSL", "0") == "1":
+            raise RuntimeError("WinRM over HTTP is disabled by configuration")
+        last_error: Exception | None = None
+        for connection_host in self._connection_hosts():
+            try:
+                session = winrm.Session(self._endpoint_url(connection_host), auth=(self._username(), self.config.password), transport="ntlm")
+                result = self._run_ps_file_with_chunked_output(session, script)
+                self.last_connection_host = connection_host
+                return result
+            except Exception as exc:
+                last_error = exc
+                continue
+        if last_error:
+            raise last_error
+        raise RuntimeError("No endpoint host candidate was available for WinRM connection.")
+
     def _run_ps_file_with_session(self, session, script: str):
 
         token = uuid4().hex
@@ -662,6 +696,117 @@ class WinRMEndpointScanner:
             "exit $exitCode"
         )
         return run_short(execute)
+
+    def _run_ps_file_with_chunked_output(self, session, script: str):
+        token = uuid4().hex
+        b64_name = f"dspm_{token}.b64"
+        output_name = f"dspm_{token}.json"
+        encoded_script = base64.b64encode(script.encode("utf-8")).decode("ascii")
+        upload_chunk_size = 1800
+        download_chunk_size = 122880
+
+        def run_short(command: str):
+            encoded_command = base64.b64encode(command.encode("utf-16le")).decode("ascii")
+            return session.run_cmd(
+                "powershell.exe",
+                ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded_command],
+            )
+
+        temp_path = (
+            "$tempRoot = $env:TEMP; "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = $env:TMP; } "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = 'C:\\Windows\\Temp'; } "
+            "if (-not (Test-Path -LiteralPath $tempRoot)) { New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null; } "
+            f"$p = Join-Path $tempRoot '{b64_name}'; "
+            f"$o = Join-Path $tempRoot '{output_name}'; "
+        )
+        cleanup = (
+            "$tempRoot = $env:TEMP; "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = $env:TMP; } "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = 'C:\\Windows\\Temp'; } "
+            f"$p = Join-Path $tempRoot '{b64_name}'; "
+            f"$o = Join-Path $tempRoot '{output_name}'; "
+            "try { if ($p -and (Test-Path -LiteralPath $p -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } } catch { } "
+            "try { if ($o -and (Test-Path -LiteralPath $o -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $o -Force -ErrorAction SilentlyContinue } } catch { }"
+        )
+
+        init = run_short(temp_path + "Set-Content -LiteralPath $p -Value '' -Encoding ASCII; Remove-Item -LiteralPath $o -Force -ErrorAction SilentlyContinue")
+        if init.status_code != 0:
+            return init
+
+        for index in range(0, len(encoded_script), upload_chunk_size):
+            chunk = encoded_script[index : index + upload_chunk_size]
+            append = run_short(temp_path + f"Add-Content -LiteralPath $p -Value '{chunk}' -Encoding ASCII")
+            if append.status_code != 0:
+                run_short(cleanup)
+                return append
+
+        execute = (
+            "$ErrorActionPreference = 'Stop'; "
+            "$tempRoot = $env:TEMP; "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = $env:TMP; } "
+            "if ([string]::IsNullOrWhiteSpace($tempRoot) -or -not (Test-Path -LiteralPath $tempRoot)) { $tempRoot = 'C:\\Windows\\Temp'; } "
+            f"$b64 = Join-Path $tempRoot '{b64_name}'; "
+            f"$out = Join-Path $tempRoot '{output_name}'; "
+            "$raw = (Get-Content -LiteralPath $b64 -Raw).Trim(); "
+            "$script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($raw)); "
+            "$scriptBlock = [ScriptBlock]::Create($script); "
+            "try { "
+            "$json = & $scriptBlock | Out-String -Width 2147483647; "
+            "$utf8 = New-Object Text.UTF8Encoding $false; "
+            "[IO.File]::WriteAllText($out, $json.Trim(), $utf8); "
+            "} catch { "
+            "Write-Error $_; "
+            "exit 1 "
+            "} finally { "
+            "try { if ($b64 -and (Test-Path -LiteralPath $b64 -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $b64 -Force -ErrorAction SilentlyContinue } } catch { } "
+            "}"
+        )
+        executed = run_short(execute)
+        if executed.status_code != 0:
+            run_short(cleanup)
+            return executed
+
+        length_command = (
+            temp_path
+            + "if (-not (Test-Path -LiteralPath $o)) { Write-Error 'WinRM scan output file was not created'; exit 1 }; "
+            "(Get-Item -LiteralPath $o).Length"
+        )
+        length_result = run_short(length_command)
+        if length_result.status_code != 0:
+            run_short(cleanup)
+            return length_result
+
+        try:
+            output_length = int((length_result.std_out or b"0").decode("ascii", errors="ignore").strip())
+        except ValueError:
+            run_short(cleanup)
+            return _WinRMCommandResult(1, b"", b"Unable to read WinRM scan output length.")
+
+        chunks: list[bytes] = []
+        for offset in range(0, output_length, download_chunk_size):
+            chunk_command = (
+                temp_path
+                + f"$offset = {offset}; $max = {download_chunk_size}; "
+                "$fs = [IO.File]::OpenRead($o); "
+                "try { "
+                "$null = $fs.Seek($offset, [IO.SeekOrigin]::Begin); "
+                "$count = [Math]::Min($max, $fs.Length - $offset); "
+                "$buffer = New-Object byte[] $count; "
+                "$read = $fs.Read($buffer, 0, $count); "
+                "if ($read -gt 0) { [Convert]::ToBase64String($buffer, 0, $read) } "
+                "} finally { $fs.Close() }"
+            )
+            chunk_result = run_short(chunk_command)
+            if chunk_result.status_code != 0:
+                run_short(cleanup)
+                return chunk_result
+            chunk_text = (chunk_result.std_out or b"").decode("ascii", errors="ignore").strip()
+            if chunk_text:
+                chunks.append(base64.b64decode(chunk_text))
+
+        run_short(cleanup)
+        return _WinRMCommandResult(0, b"".join(chunks), executed.std_err)
 
 
 def _scan_script(
