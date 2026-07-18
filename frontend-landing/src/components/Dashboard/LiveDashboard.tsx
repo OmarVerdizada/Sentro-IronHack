@@ -17,60 +17,68 @@ interface Alert {
   color: string
 }
 
-function WarningIcon({ color }: { color: string }) {
+// Alert mini icons use inlined lucide geometry (24x24) rendered at 14px.
+function FingerprintIcon({ color }: { color: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 2 L14 13 H2 Z" fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round"/>
-      <line x1="8" y1="7" x2="8" y2="10" stroke={color} strokeWidth="1.5" strokeLinecap="round"/>
-      <circle cx="8" cy="12" r="0.8" fill={color}/>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/>
+      <path d="M14 13.12c0 2.38 0 6.38-1 8.88"/>
+      <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/>
+      <path d="M2 12a10 10 0 0 1 18-6"/>
+      <path d="M2 16h.01"/>
+      <path d="M21.8 16c.2-2 .131-5.354 0-6"/>
+      <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/>
+      <path d="M8.65 22c.21-.66.45-1.32.57-2"/>
+      <path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>
     </svg>
   )
 }
 
-function LockIcon({ color }: { color: string }) {
+function UsersIcon({ color }: { color: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect x="3" y="7" width="10" height="8" rx="1.5" fill="none" stroke={color} strokeWidth="1.5"/>
-      <path d="M5 7 V5 a3 3 0 0 1 6 0 v2" fill="none" stroke={color} strokeWidth="1.5"/>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+      <circle cx="9" cy="7" r="4"/>
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+      <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
     </svg>
   )
 }
 
-function TargetIcon({ color }: { color: string }) {
+function KeyRoundIcon({ color }: { color: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" fill="none" stroke={color} strokeWidth="1.5"/>
-      <circle cx="8" cy="8" r="3" fill="none" stroke={color} strokeWidth="1.5"/>
-      <circle cx="8" cy="8" r="1" fill={color}/>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/>
+      <circle cx="16.5" cy="7.5" r=".5" fill={color}/>
     </svg>
   )
 }
 
-function CheckIcon({ color }: { color: string }) {
+function CreditCardIcon({ color }: { color: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" fill="none" stroke={color} strokeWidth="1.5"/>
-      <path d="M5 8 l2 2 4-4" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect width="20" height="14" x="2" y="5" rx="2"/>
+      <line x1="2" x2="22" y1="10" y2="10"/>
     </svg>
   )
 }
 
-function AlertIcon({ color }: { color: string }) {
+function ShieldAlertIcon({ color }: { color: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" fill="none" stroke={color} strokeWidth="1.5"/>
-      <line x1="8" y1="5" x2="8" y2="9" stroke={color} strokeWidth="1.5" strokeLinecap="round"/>
-      <circle cx="8" cy="11" r="0.8" fill={color}/>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+      <path d="M12 8v4"/>
+      <path d="M12 16h.01"/>
     </svg>
   )
 }
 
 const ALERTS: Alert[] = [
-  { icon: <WarningIcon color={COLORS.alertOrange} />, text: 'PII detected in public S3 bucket — us-east-1', time: '2 min ago', color: COLORS.alertOrange },
-  { icon: <LockIcon color={COLORS.accentCyan} />, text: 'Encryption policy enforced — db-prod-03', time: '5 min ago', color: COLORS.accentCyan },
-  { icon: <TargetIcon color={COLORS.accentPurple} />, text: 'Canary token triggered — /finance/Q4_report.xlsx', time: '8 min ago', color: COLORS.accentPurple },
-  { icon: <CheckIcon color={COLORS.alertGreen} />, text: 'GDPR compliance check passed — EU cluster', time: '12 min ago', color: COLORS.alertGreen },
-  { icon: <AlertIcon color={COLORS.alertRed} />, text: 'Anomalous access pattern — user:jdoe@corp.io', time: '18 min ago', color: COLORS.alertRed },
+  { icon: <FingerprintIcon color={COLORS.alertOrange} />, text: 'Sensitive employee data detected — HR_Payroll_2023.xlsx', time: '2 min ago', color: COLORS.alertOrange },
+  { icon: <UsersIcon color={COLORS.accentCyan} />, text: 'Broad access found — finance_shared.xlsx', time: '5 min ago', color: COLORS.accentCyan },
+  { icon: <KeyRoundIcon color={COLORS.accentPurple} />, text: 'Private key detected — backup_config.pem', time: '8 min ago', color: COLORS.accentPurple },
+  { icon: <CreditCardIcon color={COLORS.alertGreen} />, text: 'PCI DSS data detected — payments_2026.xlsx', time: '12 min ago', color: COLORS.alertGreen },
+  { icon: <ShieldAlertIcon color={COLORS.alertRed} />, text: 'Critical file risk identified — customer_export.csv', time: '18 min ago', color: COLORS.alertRed },
 ]
 
 function Sparkline({ data }: { data: number[] }) {

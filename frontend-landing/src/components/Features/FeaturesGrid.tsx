@@ -13,48 +13,56 @@ interface Feature {
   iconLength: number
 }
 
+// Icon paths are lucide icon geometry (24x24) inlined as single paths so the
+// existing stroke draw-in animation keeps working without adding a dependency.
 const FEATURES: Feature[] = [
   {
-    title: 'Data Discovery',
-    description: 'Auto-scan databases, file systems, cloud buckets, and SaaS apps. Nothing hides.',
-    iconViewBox: '0 0 48 48',
-    iconLength: 120,
-    iconPath: 'M24 24m-14 0a14 14 0 1 0 28 0a14 14 0 1 0-28 0M24 24m-7 0a7 7 0 1 0 14 0a7 7 0 1 0-14 0M24 10v-4M24 42v-4M10 24H6M42 24h-4M15 15l-3-3M36 36l-3-3M33 15l3-3M12 36l3-3',
+    title: 'File & Endpoint Discovery',
+    description: 'Discover sensitive data across SMB servers, local files, and Windows endpoints.',
+    // lucide: folder-search
+    iconViewBox: '0 0 24 24',
+    iconLength: 95,
+    iconPath: 'M10.7 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v4.1 M14 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M21 21l-1.9-1.9',
   },
   {
-    title: 'Smart Classification',
-    description: 'ML-powered tagging for PII, PHI, PCI, secrets, and custom data types.',
-    iconViewBox: '0 0 48 48',
-    iconLength: 160,
-    iconPath: 'M24 8 L40 18 L40 30 L24 40 L8 30 L8 18 Z M24 8 L24 24 M40 18 L24 24 M8 18 L24 24 M40 30 L24 24 M8 30 L24 24 M24 40 L24 24',
+    title: 'Sensitive Data Detection',
+    description: 'Detect PII, PCI, PHI, secrets, private keys, financial data, and more.',
+    // lucide: scan-search
+    iconViewBox: '0 0 24 24',
+    iconLength: 75,
+    iconPath: 'M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M16 16l-1.9-1.9',
   },
   {
-    title: 'Risk Scoring',
-    description: 'Every data asset scored by exposure, sensitivity, and access patterns.',
-    iconViewBox: '0 0 48 48',
-    iconLength: 100,
-    iconPath: 'M8 36 A18 18 0 0 1 40 36 M8 36 A18 18 0 0 1 24 18 M24 36 L24 18 M14 30 L24 36 M34 30 L24 36 M24 36 m-2 0 a2 2 0 1 0 4 0 a2 2 0 1 0-4 0',
+    title: 'Contextual Risk Scoring',
+    description: 'Score every file from 0–100 using sensitivity, access, exposure, and business context.',
+    // lucide: gauge
+    iconViewBox: '0 0 24 24',
+    iconLength: 55,
+    iconPath: 'M12 14l4-4 M3.34 19a10 10 0 1 1 17.32 0',
   },
   {
-    title: 'Policy Engine',
-    description: 'Define and enforce data handling rules. Get alerted on violations instantly.',
-    iconViewBox: '0 0 48 48',
-    iconLength: 130,
-    iconPath: 'M10 12 h28 M10 12 v26 a2 2 0 0 0 2 2 h24 a2 2 0 0 0 2-2 V12 M16 20 h16 M16 26 h16 M16 32 h10 M30 29 l3 3 6-6',
+    title: 'Guided Remediation',
+    description: 'Turn risky findings into clear priorities, owners, SLAs, and recommended actions.',
+    // lucide: list-checks
+    iconViewBox: '0 0 24 24',
+    iconLength: 50,
+    iconPath: 'M3 17l2 2 4-4 M3 7l2 2 4-4 M13 6h8 M13 12h8 M13 18h8',
   },
   {
-    title: 'Canary Tokens',
-    description: "Deploy bait files and honeypots. Know the moment someone touches what they shouldn't.",
-    iconViewBox: '0 0 48 48',
-    iconLength: 140,
-    iconPath: 'M24 6 C14 6 8 14 8 20 C8 28 16 32 20 38 L24 44 L28 38 C32 32 40 28 40 20 C40 14 34 6 24 6 Z M24 6 v8 M18 10 l2 6 M30 10 l-2 6 M24 20 m-4 0 a4 4 0 1 0 8 0 a4 4 0 1 0-8 0',
+    title: 'Multi-Tenant MSSP',
+    description: 'Manage isolated customer environments, users, scans, credentials, and reports in one platform.',
+    // lucide: building-2
+    iconViewBox: '0 0 24 24',
+    iconLength: 115,
+    iconPath: 'M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2 M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2 M10 6h4 M10 10h4 M10 14h4 M10 18h4',
   },
   {
-    title: 'Compliance Map',
-    description: 'Auto-map your posture to GDPR, HIPAA, SOC2, and ISO 27001 controls.',
-    iconViewBox: '0 0 48 48',
-    iconLength: 150,
-    iconPath: 'M8 8 h14 v14 H8 Z M26 8 h14 v14 H26 Z M8 26 h14 v14 H8 Z M26 26 h14 v14 H26 Z M12 15 l2 2 4-4 M30 15 l2 2 4-4 M12 33 l2 2 4-4 M30 33 l2 2 4-4',
+    title: 'Executive Analytics & Reports',
+    description: 'Track posture, trends, priority risks, and export executive-ready reports.',
+    // lucide: chart-no-axes-combined
+    iconViewBox: '0 0 24 24',
+    iconLength: 70,
+    iconPath: 'M12 16v5 M16 14v7 M20 10v11 M22 3l-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15 M4 18v3 M8 14v7',
   },
 ]
 
@@ -105,7 +113,7 @@ function FeatureCard({ feature, index }: FeatureCardProps) {
         padding: '32px',
         transition: 'border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease',
         boxShadow: hovered
-          ? `0 0 30px rgba(0,229,255,0.12), 0 8px 32px rgba(0,0,0,0.3)`
+          ? `0 0 0 1px rgba(0,229,255,0.25), 0 0 28px rgba(0,229,255,0.16), 0 8px 32px rgba(0,0,0,0.3)`
           : '0 4px 16px rgba(0,0,0,0.2)',
         transform: hovered ? 'translateY(-4px)' : 'translateY(0)',
         willChange: 'transform',
@@ -134,7 +142,7 @@ function FeatureCard({ feature, index }: FeatureCardProps) {
             ref={iconRef}
             d={feature.iconPath}
             stroke={COLORS.accentCyan}
-            strokeWidth="1.8"
+            strokeWidth="1"
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeDasharray={feature.iconLength}
@@ -263,7 +271,7 @@ export default function FeaturesGrid() {
               opacity: 0,
             }}
           >
-            Built for the Threats You Can't See
+            Built to Find, Understand, and Reduce Data Risk
           </h2>
         </div>
 

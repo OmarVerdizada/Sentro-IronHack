@@ -28,6 +28,10 @@ function ConnectIcon() {
             <line x1="90" y1="90" x2={x2} y2={y2} stroke={COLORS.accentCyan} strokeWidth="1" opacity="0.4" strokeDasharray="3 2" />
             <rect x={px - 10} y={py - 10} width="20" height="20" rx="4"
               fill={`${COLORS.accentBlue}20`} stroke={COLORS.accentBlue} strokeWidth="1.5" />
+            {/* server slats + status light */}
+            <line x1={px - 5} y1={py - 3} x2={px + 5} y2={py - 3} stroke={COLORS.accentBlue} strokeWidth="1" opacity="0.7" />
+            <line x1={px - 5} y1={py + 1} x2={px + 5} y2={py + 1} stroke={COLORS.accentBlue} strokeWidth="1" opacity="0.7" />
+            <circle cx={px - 4} cy={py + 5.5} r="1.2" fill={COLORS.accentCyan} opacity="0.9" />
           </g>
         )
       })}
@@ -89,25 +93,25 @@ const STEPS: Step[] = [
   {
     number: '01',
     title: 'Connect',
-    body: 'Point SENTRO at your infrastructure. Cloud APIs, database connectors, file system agents — 5-minute setup.',
+    body: 'Connect SMB servers, local datasets, and Windows endpoints through WinRM.',
     icon: <ConnectIcon />,
   },
   {
     number: '02',
     title: 'Scan',
-    body: 'Automated deep scanning finds every data asset. Structured, unstructured, shadow data — all of it.',
+    body: 'Discover files, hidden data, permissions, ownership, and source metadata.',
     icon: <ScanIcon />,
   },
   {
     number: '03',
     title: 'Analyze',
-    body: 'ML classifies data, scores risk, maps compliance gaps. Continuous, not one-time.',
+    body: 'Detect sensitive data, classify findings, and calculate contextual risk scores.',
     icon: <AnalyzeIcon />,
   },
   {
     number: '04',
     title: 'Protect',
-    body: 'Alerts, policies, canary tokens, and reports. Your data posture, fully managed.',
+    body: 'Prioritize risky files, guide remediation, and export audit-ready evidence.',
     icon: <ProtectIcon />,
   },
 ]

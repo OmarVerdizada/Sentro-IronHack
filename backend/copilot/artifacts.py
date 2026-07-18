@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backend.copilot.report_model import build_report_model
-from backend.copilot.session_context import sanitize_text
+from backend.copilot.report_pdf import REPORT_TEMPLATE_ID, render_visual_report_pdf
 from backend.security import Principal, create_artifact_download_token
 from backend.store import DATA_DIR, read_scan_history, read_scan_report
 
@@ -29,110 +29,6 @@ def _artifact_dir(principal: Principal) -> Path:
     return ARTIFACT_ROOT / _safe(principal.tenant_id) / "artifacts" / _safe(principal.subject)
 
 
-def _escape_pdf_text(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
-# Azerbaijani/Latin-extended characters that cannot be represented in Latin-1.
-# Transliterate to ASCII equivalents before encoding to avoid silent '?' replacement.
-_AZ_TO_ASCII: dict[str, str] = {
-    "ə": "e", "Ə": "E",
-    "ı": "i", "İ": "I",
-    "ğ": "g", "Ğ": "G",
-    "ş": "s", "Ş": "S",
-    "ç": "c", "Ç": "C",
-    "ö": "o", "Ö": "O",
-    "ü": "u", "Ü": "U",
-}
-
-
-def _transliterate_for_pdf(text: str) -> str:
-    """Replace extended Latin characters that Latin-1 cannot encode.
-
-    This prevents silent ``?`` corruption for Azerbaijani text in generated PDFs.
-    """
-    for char, replacement in _AZ_TO_ASCII.items():
-        text = text.replace(char, replacement)
-    return text
-
-
-def _wrap_lines(text: str, width: int = 92) -> list[str]:
-    lines: list[str] = []
-    for raw in text.splitlines() or [""]:
-        current = ""
-        for word in raw.split():
-            candidate = f"{current} {word}".strip()
-            if len(candidate) > width and current:
-                lines.append(current)
-                current = word
-            else:
-                current = candidate
-        lines.append(current)
-    return lines
-
-
-# NOTE (styled PDF): this writes a minimal, hand-built plain-text PDF. The
-# dashboard's rich "PDF Composer" (severity boxes, donut/bar charts, remediation
-# cards, evidence tables) is rendered entirely client-side in frontend/app.js
-# (buildExecutiveReportHtml + exportPdf via window.print) — there is no
-# server-side HTML->PDF renderer, and none of weasyprint / pdfkit / reportlab is
-# installed. Producing the same styled output server-side would require adding
-# such a dependency (explicitly out of scope). The closest already-available
-# styled artifact is the Composer-aligned HTML written by _render_report_html
-# below and served via `html_download_url`; the styled *PDF* is intentionally
-# not generated here.
-def _write_simple_pdf(path: Path, title: str, body: str, truncated: bool = False) -> dict:
-    all_lines = _wrap_lines(f"{title}\n\n{body}")
-    original_count = len(all_lines)
-    will_truncate = original_count > 90
-    lines = all_lines[:90]
-    included_count = len(lines)
-    if will_truncate:
-        notice = f"[Report truncated. Full content available in HTML version. Original: {original_count} lines, included: {included_count} lines.]"
-        if lines:
-            lines[-1] = notice
-        else:
-            lines.append(notice)
-    commands = ["BT", "/F1 10 Tf", "50 780 Td", "14 TL"]
-    for index, line in enumerate(lines):
-        if index:
-            commands.append("T*")
-        transliterated = _transliterate_for_pdf(line)
-        encoded = _escape_pdf_text(transliterated).encode("latin-1", "replace").decode("latin-1")
-        commands.append(f"({encoded}) Tj")
-    commands.append("ET")
-    stream = "\n".join(commands).encode("latin-1", "replace")
-    objects = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream",
-    ]
-    payload = bytearray(b"%PDF-1.4\n")
-    offsets: list[int] = [0]
-    for number, obj in enumerate(objects, start=1):
-        offsets.append(len(payload))
-        payload.extend(f"{number} 0 obj\n".encode("ascii"))
-        payload.extend(obj)
-        payload.extend(b"\nendobj\n")
-    xref_offset = len(payload)
-    payload.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
-    payload.extend(b"0000000000 65535 f \n")
-    for offset in offsets[1:]:
-        payload.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
-    payload.extend(
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode("ascii")
-    )
-    path.write_bytes(bytes(payload))
-    return {"truncated": will_truncate, "original_line_count": original_count, "included_line_count": min(included_count, 90)}
-
-
-# The Copilot report mirrors the dashboard PDF Composer sections
-# (see frontend/app.js buildExecutiveReportHtml). Both the sectioned PDF text
-# and the Composer-style HTML are rendered from the same report model so a
-# scoped report is genuinely scoped (severity subset or single finding), never
-# a flat unfiltered scan-summary blob.
 _SCOPE_DESCRIPTION = {
     "full": "Full scan (all severities).",
     "severity": "Scoped to severity: {label}.",
@@ -146,89 +42,8 @@ def _scope_line(scope: dict) -> str:
     return template.format(label=scope.get("label", ""))
 
 
-def _report_pdf_body(model: dict) -> str:
-    """Sectioned plain-text rendering of the Composer report model for the PDF."""
-    scope = model.get("scope") or {}
-    posture = model.get("posture") or {}
-    full = model.get("full_summary") or {}
-    scoped = model.get("scoped_summary") or {}
-    lines: list[str] = [
-        f"Scan: {model.get('scan_id')}  |  Generated: {sanitize_text(model.get('timestamp'))}"
-        f"  |  Source: {sanitize_text(model.get('source'))}",
-        f"Report scope: {_scope_line(scope)}",
-        "",
-        "Executive summary",
-        f"- Posture score: {posture.get('score')}/100 (grade {posture.get('grade')}, trend {posture.get('trend')})",
-        f"- {sanitize_text(posture.get('status_text'), 200)}",
-        f"- Priority exposure (critical + high): {full.get('critical_high', 0)}",
-        "",
-        "Risk posture",
-        f"- Score {posture.get('score')}/100, grade {posture.get('grade')}",
-        f"- Whole-scan files: {full.get('total_files', 0)}"
-        f" (critical {full.get('critical', 0)}, high {full.get('high', 0)},"
-        f" medium {full.get('medium', 0)}, low {full.get('low', 0)})",
-        "",
-        "Risk distribution (this report scope)",
-    ]
-    for item in model.get("distribution") or []:
-        lines.append(f"- {item.get('level')}: {item.get('count')}")
-    lines.append(f"- Scoped files in this report: {scoped.get('total_files', 0)}")
-
-    lines.extend(["", "Detection signals (this report scope)"])
-    signals = model.get("detection_signals") or []
-    if signals:
-        for item in signals[:12]:
-            lines.append(f"- {sanitize_text(item.get('type'), 60)}: {item.get('count')}")
-    else:
-        lines.append("- No detection signals in scope.")
-
-    lines.extend(["", "Recommended remediation plan"])
-    steps = model.get("remediation_steps") or []
-    if steps:
-        for index, step in enumerate(steps, start=1):
-            lines.append(f"{index}. {sanitize_text(step, 200)}")
-    else:
-        lines.append("- No scoped findings require remediation in this report.")
-
-    comparison = model.get("comparison") or []
-    if comparison:
-        lines.extend(["", "Scan comparison (latest vs previous)"])
-        for row in comparison:
-            delta = row.get("delta", 0)
-            sign = "+" if delta > 0 else ""
-            lines.append(
-                f"- {row.get('label')}: {row.get('current')} (prev {row.get('prior')}, delta {sign}{delta})"
-            )
-
-    lines.extend(["", "Priority file queue (this report scope)"])
-    priority = model.get("priority_files") or []
-    if priority:
-        for index, row in enumerate(priority, start=1):
-            findings = "; ".join(row.get("findings") or []) or "None"
-            lines.append(
-                f"{index}. {sanitize_text(row.get('name'), 120)} — {row.get('severity')}"
-                f" (risk {row.get('risk_score')}) — {sanitize_text(findings, 120)}"
-            )
-    else:
-        lines.append("- No files match this report scope.")
-
-    lines.extend(["", "Full evidence register (this report scope)"])
-    register = model.get("evidence_register") or []
-    if register:
-        for index, row in enumerate(register, start=1):
-            action = "; ".join(row.get("actions") or []) or "Review ownership and access"
-            lines.append(
-                f"{index}. {sanitize_text(row.get('name'), 120)} — {row.get('severity')}"
-                f" (risk {row.get('risk_score')}) — action: {sanitize_text(action, 120)}"
-            )
-    else:
-        lines.append("- No evidence rows in this report scope.")
-
-    return "\n".join(lines).strip()
-
-
 def _render_report_html(model: dict) -> str:
-    """Composer-style HTML report (mirrors the dashboard DSPM Assessment Report)."""
+    """Accessible HTML companion for the shared visual PDF report."""
     e = html.escape
     scope = model.get("scope") or {}
     posture = model.get("posture") or {}
@@ -280,19 +95,19 @@ def _render_report_html(model: dict) -> str:
             e("; ".join(row.get("actions") or []) or "Review ownership and access"),
         ],
     )
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="en" data-report-template="{REPORT_TEMPLATE_ID}"><head><meta charset="utf-8">
 <title>{e(str(model.get('title', 'DSPM Assessment Report')))}</title>
 <style>
-body{{font-family:Arial,Helvetica,sans-serif;margin:28px;color:#0f172a;line-height:1.45}}
-h1{{margin:0 0 4px}} h2{{margin:22px 0 6px;border-bottom:2px solid #0f766e;padding-bottom:3px}}
+body{{font-family:Arial,Helvetica,sans-serif;margin:28px;color:#0f172a;line-height:1.45;background:#f8fafc}}
+h1{{margin:0 0 4px;color:#0b1739}} h2{{margin:22px 0 6px;border-bottom:2px solid #4f46e5;padding-bottom:3px;color:#102a56}}
 .muted{{color:#64748b}} table{{width:100%;border-collapse:collapse;margin-top:6px;font-size:13px}}
 th,td{{border:1px solid #d8dee8;padding:5px 7px;text-align:left;vertical-align:top}}
 th{{background:#f1f5f9;text-transform:uppercase;font-size:11px;letter-spacing:.04em}}
 .risk{{display:inline-block;border-radius:999px;padding:2px 8px;color:#fff;font-weight:800;font-size:12px}}
 .CRITICAL{{background:#9f1239}}.HIGH{{background:#c2410c}}.MEDIUM{{background:#b7791f}}.LOW{{background:#15803d}}
 .kpis{{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}}
-.kpi{{border:1px solid #d8dee8;border-radius:12px;padding:8px 14px;min-width:96px}}
-.kpi strong{{display:block;font-size:22px}} .scope{{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;padding:10px 12px;margin-top:8px}}
+.kpi{{border:1px solid #c7d2fe;border-radius:12px;padding:8px 14px;min-width:96px;background:#fff}}
+.kpi strong{{display:block;font-size:22px}} .scope{{background:#eef4ff;border:1px dashed #818cf8;border-radius:12px;padding:10px 12px;margin-top:8px}}
 </style></head><body>
 <h1>{e(str(model.get('title', 'DSPM Assessment Report')))}</h1>
 <p class="muted">Scan {e(str(model.get('scan_id','')))} &middot; generated {e(str(model.get('timestamp','')))}
@@ -394,9 +209,8 @@ def create_report_artifact(
     html_path = root / f"{artifact_id}.html"
     metadata_path = root / f"{artifact_id}.json"
     title = f"DSPM Assessment Report — {normalized_scope.get('label', 'Full scan')}"
-    pdf_body = _report_pdf_body(model)
     html_path.write_text(_render_report_html(model), encoding="utf-8")
-    pdf_info = _write_simple_pdf(pdf_path, title, pdf_body)
+    pdf_info = render_visual_report_pdf(pdf_path, model)
     if not pdf_path.exists():
         raise ArtifactError("Report generation failed. The file could not be written.")
     dl_token = create_artifact_download_token(artifact_id, principal.tenant_id, principal.subject, principal.role)
@@ -408,6 +222,7 @@ def create_report_artifact(
         "type": "pdf",
         "filename": safe_filename,
         "download_url": f"/api/v1/copilot/artifacts/{artifact_id}?dl_token={dl_token}",
+        "preview_url": f"/api/v1/copilot/artifacts/{artifact_id}?dl_token={dl_token}&inline=1",
         "html_download_url": f"/api/v1/copilot/artifacts/{artifact_id}?format=html&dl_token={dl_token}",
         "created_at": created_at,
         "source_scan_id": source_scan_id,
@@ -420,6 +235,9 @@ def create_report_artifact(
         "truncated": pdf_info["truncated"],
         "original_line_count": pdf_info["original_line_count"],
         "included_line_count": pdf_info["included_line_count"],
+        "render_style": pdf_info["render_style"],
+        "template_id": pdf_info["template_id"],
+        "page_count": pdf_info["page_count"],
     }
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     return {key: value for key, value in metadata.items() if key not in {"storage_filename", "html_storage_filename", "media_type"}}

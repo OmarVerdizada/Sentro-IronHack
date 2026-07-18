@@ -86,6 +86,7 @@ _CONTEXT_FOLLOWUP_CUES = (
 )
 
 _EVIDENCE_CONTEXT_MARKERS = ("count", "distribution", "finding", "severity", "list")
+_FILE_EVIDENCE_RE = re.compile(r"\b(?:files?|extensions?|file\s+types?)\b")
 
 
 def _has_evidence_context(session_state: Mapping[str, Any] | None) -> bool:
@@ -130,7 +131,11 @@ def classify_evidence_sensitivity(
     ):
         return EvidenceDecision(EVIDENCE_NONE, reason="definitional")
 
-    has_noun = any(term in norm for term in _EVIDENCE_NOUNS) or severity_from_normalized_text(norm) is not None
+    has_noun = (
+        any(term in norm for term in _EVIDENCE_NOUNS)
+        or severity_from_normalized_text(norm) is not None
+        or bool(_FILE_EVIDENCE_RE.search(norm))
+    )
     has_quantity = any(term in norm for term in _QUANTITY_TERMS)
     if has_noun and has_quantity:
         return EvidenceDecision(EVIDENCE_REQUIRED, topic="dspm_quantity", reason="noun_and_quantity")

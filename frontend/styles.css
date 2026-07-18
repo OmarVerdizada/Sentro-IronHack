@@ -9003,15 +9003,55 @@ body.sidebar-collapsed .sidebar-toggle {
 }
 
 .product-report-cover {
+  position: relative;
   background:
-    radial-gradient(circle at 92% 18%, rgba(236, 253, 245, .28), transparent 28%),
-    linear-gradient(135deg, var(--accent-strong), #115e59 54%, #0f172a);
+    radial-gradient(circle at 88% 0%, rgba(56, 189, 248, .14), transparent 36%),
+    radial-gradient(circle at 14% 110%, rgba(99, 102, 241, .18), transparent 42%),
+    linear-gradient(120deg, #312e81 0%, #1e1b4b 36%, #0f172a 70%, #0b1220 100%);
   border: 0;
-  box-shadow: 0 24px 50px rgba(15, 23, 42, .16);
+  box-shadow:
+    inset 0 1px 0 rgba(165, 180, 252, .16),
+    0 24px 50px rgba(2, 6, 23, .24);
+}
+
+/* subtle cyan light sweep along the top edge */
+.product-report-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 4%, rgba(34, 211, 238, .55) 32%, rgba(99, 102, 241, .45) 68%, transparent 96%);
+  pointer-events: none;
+}
+
+.product-report-cover span {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: rgba(165, 180, 252, .78);
+}
+
+.product-report-cover h4 {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.01em;
+  color: #f8fafc;
+}
+
+.product-report-cover p {
+  font-size: 12.5px;
+  color: rgba(148, 163, 184, .95);
 }
 
 .product-report-cover strong {
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 18px 44px rgba(15,23,42,.2);
+  background: linear-gradient(160deg, rgba(238, 242, 255, .97), rgba(199, 210, 254, .9));
+  color: #312e81;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    0 0 0 3px rgba(99, 102, 241, .38),
+    0 0 22px rgba(34, 211, 238, .16),
+    0 18px 44px rgba(2, 6, 23, .32);
 }
 
 .report-narrative-card {
@@ -9235,14 +9275,25 @@ body.sidebar-collapsed .sidebar-toggle {
 
 /* Reporting center dark contrast: keep KPI labels readable over dark surfaces. */
 :root[data-theme="dark"] #report-preview .product-report-cover {
-  background: linear-gradient(135deg, #0b172a 0%, #0d3735 54%, #07101d 100%) !important;
+  background:
+    radial-gradient(circle at 88% 0%, rgba(56, 189, 248, .12), transparent 36%),
+    radial-gradient(circle at 14% 110%, rgba(99, 102, 241, .16), transparent 42%),
+    linear-gradient(120deg, #2b2870 0%, #1a1744 36%, #0d1526 70%, #090f1c 100%) !important;
   color: #f8fafc !important;
 }
 
-:root[data-theme="dark"] #report-preview .product-report-cover span,
-:root[data-theme="dark"] #report-preview .product-report-cover p,
+:root[data-theme="dark"] #report-preview .product-report-cover span {
+  color: rgba(165, 180, 252, .78) !important;
+  text-shadow: none;
+}
+
 :root[data-theme="dark"] #report-preview .product-report-cover h4 {
   color: #f8fafc !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .28);
+}
+
+:root[data-theme="dark"] #report-preview .product-report-cover p {
+  color: rgba(148, 163, 184, .95) !important;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .28);
 }
 
@@ -13324,17 +13375,6 @@ body.sidebar-collapsed .sidebar .logo-lockup { justify-content: center; padding:
 }
 .tb-icon-btn:hover { background: var(--card-2); color: var(--text); transform: none; box-shadow: none; }
 .theme-toggle .theme-icon { font-size: 17px; line-height: 1; }
-.tb-bell { position: relative; }
-.tb-bell .tb-dot {
-  position: absolute;
-  top: 9px;
-  right: 10px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-high);
-  border: 1.5px solid var(--surface);
-}
 
 .tb-search {
   display: inline-flex;
@@ -14170,7 +14210,8 @@ td.empty { padding: 48px 20px !important; }
   }
   body.sidebar-collapsed .sidebar { transform: translateX(-102%); box-shadow: none !important; }
   .tb-search { width: min(280px, 60vw); }
-  .tb-search kbd { display: none; }
+  .tb-search kbd,
+  .tb-search .tb-kbd { display: none; }
 }
 @media (max-width: 768px) {
   .tab-panel { padding: 16px; }
@@ -14246,7 +14287,7 @@ body.sidebar-collapsed .topbar button.sidebar-toggle {
 .topbar button.tb-search:hover { border-color: var(--accent) !important; background: var(--card-2) !important; }
 .topbar button.tb-search kbd { background: var(--surface); }
 
-/* Icon buttons (theme, bell): ghost circles */
+/* Icon buttons (theme): ghost circles */
 .topbar button.tb-icon-btn,
 .topbar button.theme-toggle,
 :root[data-theme="dark"] .topbar button.tb-icon-btn,
@@ -14267,7 +14308,6 @@ body.sidebar-collapsed .topbar button.sidebar-toggle {
   color: var(--text) !important;
   transform: none !important;
 }
-.tb-bell .tb-dot { border-color: var(--surface); }
 
 /* + New Scan: solid indigo (kill legacy gradient) */
 button.tb-primary,
@@ -20774,4 +20814,90 @@ input:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px !important;
+}
+
+/* ── Toast dismiss button ───────────────────────────────── */
+.toast { position: relative; padding-right: 38px !important; }
+/* !important guards against the app-wide `button:not(...)` chrome rules. */
+.toast .toast-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease;
+}
+.toast .toast-close:hover {
+  background: color-mix(in srgb, var(--muted) 14%, transparent) !important;
+  color: var(--text) !important;
+  transform: none;
+}
+.toast .toast-close svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ============================================================================
+   SENTRO v125 — topbar icon refinements: search shortcut badge
+   Scope: .topbar .tb-search .tb-kbd only.
+   ========================================================================== */
+/* Search shortcut hint: compact Ctrl+K keycap pair, passive until hover */
+.topbar .tb-search .tb-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.topbar .tb-search .tb-kbd kbd,
+.topbar button.tb-search .tb-kbd kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px !important;
+  font-family: 'Inter', sans-serif;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 1;
+  letter-spacing: .03em;
+  color: color-mix(in srgb, var(--muted) 75%, transparent) !important;
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-bottom-width: 2px !important;
+  border-radius: 5px !important;
+  box-shadow: none !important;
+  transition: color .15s ease-out, border-color .15s ease-out;
+}
+.topbar .tb-search:hover .tb-kbd kbd,
+.topbar .tb-search:focus-visible .tb-kbd kbd {
+  color: var(--text) !important;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line)) !important;
+}
+
+/* Light mode: the three inner rotor arcs switch to deep indigo so the mark
+   stays legible on light backgrounds. Dark mode keeps the pale gradient.
+   The path selector is needed because an earlier rule fills the first blade
+   path directly (svg path:first-child), not just via the group. */
+:root:not([data-theme="dark"]) .sidebar .brand-mark.brand-official .sentro-blades,
+:root:not([data-theme="dark"]) .sidebar .brand-mark.brand-official .sentro-blades path {
+  fill: url(#dashboard-logo-blade-indigo);
 }
