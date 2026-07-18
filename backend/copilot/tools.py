@@ -97,6 +97,7 @@ def _format_file(file_obj: dict, scan_id: str | None) -> dict:
         "scan_id": scan_id,
         "path": _safe_display_path(file_obj.get("path")),
         "name": _safe_display_path(file_obj.get("name") or file_obj.get("path")),
+        "extension": _file_extension(file_obj),
         "source": file_obj.get("source"),
         "share": file_obj.get("share"),
         "severity": risk.get("level"),
@@ -115,6 +116,17 @@ def _format_file(file_obj: dict, scan_id: str | None) -> dict:
         "remediation": risk.get("remediation", {}),
         "dlp_recommendations": risk.get("dlp_recommendations", []),
     }
+
+
+def _file_extension(file_obj: dict) -> str:
+    stored = str(file_obj.get("extension") or "").strip().lower()
+    if stored:
+        return stored if stored.startswith(".") else f".{stored}"
+    name = str(file_obj.get("name") or file_obj.get("path") or "").replace("\\", "/").split("/")[-1]
+    if name.startswith(".") and name.count(".") == 1:
+        return name.lower()
+    suffix = PurePosixPath(name).suffix.lower()
+    return suffix
 
 
 def _format_finding_brief(file_obj: dict, scan_id: str | None) -> dict:
@@ -138,6 +150,41 @@ def _format_finding_brief(file_obj: dict, scan_id: str | None) -> dict:
         "severity": risk.get("level"),
         "risk_score": risk.get("score"),
         "findings": findings,
+    }
+
+
+def _compact_file_query_item(file_obj: dict, scan_id: str | None) -> dict:
+    """Bounded file metadata for deterministic chat rendering."""
+    risk = file_obj.get("risk") if isinstance(file_obj.get("risk"), dict) else {}
+    findings = []
+    for finding in file_obj.get("findings") or []:
+        if not isinstance(finding, dict):
+            continue
+        findings.append({
+            "type": str(finding.get("type") or "")[:80],
+            "risk": str(finding.get("risk") or "")[:20],
+            "count": finding.get("count"),
+        })
+        if len(findings) >= 4:
+            break
+    remediation = risk.get("remediation") if isinstance(risk.get("remediation"), dict) else {}
+    if not remediation and isinstance(file_obj.get("remediation"), dict):
+        remediation = file_obj.get("remediation")
+    actions = [str(value)[:180] for value in (remediation.get("actions") or [])[:2]]
+    recommendations = risk.get("dlp_recommendations") or file_obj.get("dlp_recommendations") or []
+    return {
+        "scan_id": scan_id,
+        "path": _safe_display_path(file_obj.get("path")),
+        "name": _safe_display_path(file_obj.get("name") or file_obj.get("path")),
+        "extension": _file_extension(file_obj),
+        "source": str(file_obj.get("source") or "")[:80] or None,
+        "share": str(file_obj.get("share") or "")[:80] or None,
+        "severity": risk.get("level"),
+        "risk_score": risk.get("score"),
+        "findings": findings,
+        "risk_reasons": [str(value)[:180] for value in (risk.get("reasons") or [])[:2]],
+        "remediation": {"actions": actions},
+        "dlp_recommendations": [str(value)[:180] for value in recommendations[:1]],
     }
 
 
@@ -398,6 +445,53 @@ async def get_high_risk_assets(principal: Principal, top_n: int = 10) -> ToolRes
         raise NoEvidenceError("No DSPM assets were found in the latest report.")
     payload = {"scan_id": report.get("scan_id"), "result_type": "high_risk_assets", "count": len(top), "top_assets": [_format_file(item, report.get("scan_id")) for item in top]}
     return _result("get_high_risk_assets", payload, [_source(report.get("scan_id"), item) for item in top])
+
+
+async def query_files(
+    principal: Principal,
+    *,
+    extension: str | None = None,
+    severity: str | None = None,
+    limit: int = 5,
+) -> ToolResult:
+    """Return sanitized file metadata from the tenant's latest scan.
+
+    A zero-match filter is successful evidence, not a missing-evidence error.
+    """
+    report = _latest_report(principal)
+    requested_extension = str(extension or "").strip().lower()
+    if requested_extension and not requested_extension.startswith("."):
+        requested_extension = f".{requested_extension}"
+    requested_severity = str(severity or "").strip().upper()
+    files = [item for item in report.get("files") or [] if isinstance(item, dict)]
+    extension_counts: dict[str, int] = {}
+    for item in files:
+        item_extension = _file_extension(item) or "[no extension]"
+        extension_counts[item_extension] = extension_counts.get(item_extension, 0) + 1
+    matched = [
+        item for item in files
+        if (not requested_extension or _file_extension(item) == requested_extension)
+        and (not requested_severity or _risk_level(item) == requested_severity)
+    ]
+    matched.sort(key=lambda item: (-_risk_score(item), str(item.get("name") or item.get("path") or "").lower()))
+    safe_limit = max(1, min(int(limit or 5), 25))
+    selected = matched[:safe_limit]
+    scan_id = report.get("scan_id")
+    payload = {
+        "scan_id": scan_id,
+        "result_type": "file_query",
+        "evidence_available": True,
+        "extension": requested_extension or None,
+        "severity": requested_severity or None,
+        "count": len(matched),
+        "returned": len(selected),
+        "items": [_compact_file_query_item(item, scan_id) for item in selected],
+        "extension_counts": dict(sorted(extension_counts.items())),
+    }
+    sources = [_source(scan_id, item) for item in selected]
+    if not sources:
+        sources = [SourceRef(type="scan", scan_id=scan_id)]
+    return _result("query_files", payload, sources)
 
 
 async def explain_risk_for_asset(principal: Principal, asset_id: str) -> ToolResult:

@@ -1212,7 +1212,11 @@ function summarizeFileServerDiagnostics(report = {}) {
 function showToast(title, message = "", tone = "info") {
   const toast = document.createElement("div");
   toast.className = `toast ${tone}`;
-  toast.innerHTML = `<strong>${escapeHtml(title)}</strong>${message ? `<span>${escapeHtml(message)}</span>` : ""}`;
+  toast.innerHTML = `<button type="button" class="toast-close" aria-label="Dismiss notification"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button><strong>${escapeHtml(title)}</strong>${message ? `<span>${escapeHtml(message)}</span>` : ""}`;
+  toast.querySelector(".toast-close").addEventListener("click", () => {
+    toast.classList.add("leaving");
+    window.setTimeout(() => toast.remove(), 260);
+  });
   toastHost.appendChild(toast);
   window.setTimeout(() => toast.classList.add("leaving"), 4200);
   window.setTimeout(() => toast.remove(), 4800);
@@ -4920,11 +4924,13 @@ function exportWord() {
     return;
   }
 
-  downloadFile(reportFileName("doc"), buildExecutiveReportHtml("word"), "application/msword;charset=utf-8");
+  downloadFile(reportFileName("doc"), buildWordReportHtml(), "application/msword;charset=utf-8");
   setStatus("Word board pack exported with executive summary and full appendix.");
 }
 
-function exportPdf() {
+const UNIFIED_PDF_TEMPLATE_ID = "sentro-dspm-unified-v1";
+
+async function exportPdf() {
   if (!latestFiles.length) {
     setStatus("Run a scan before opening the PDF composer.");
     return;
@@ -4939,10 +4945,41 @@ function exportPdf() {
     setStatus("Popup blocked. Allow popups to open the PDF composer.");
     return;
   }
-  reportWindow.document.write(buildExecutiveReportHtml("pdf"));
+  reportWindow.document.write(`
+    <!doctype html>
+    <html><head><meta charset="utf-8"><title>SENTRO PDF Composer</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #07112b; color: #e8edff; font-family: "Segoe UI", Arial, sans-serif; }
+      main { width: min(520px, calc(100% - 40px)); padding: 30px; border: 1px solid #263b78; border-radius: 20px; background: linear-gradient(145deg, #0b1739, #102a56); box-shadow: 0 24px 80px rgba(0,0,0,.36); }
+      strong { display: block; margin-bottom: 8px; font-size: 20px; } p { margin: 0; color: #c7d2fe; line-height: 1.55; }
+      .accent { width: 72px; height: 4px; margin-bottom: 18px; border-radius: 99px; background: linear-gradient(90deg, #2563eb, #4f46e5, #7c3aed); }
+    </style></head><body><main><div class="accent"></div><strong>Preparing unified SENTRO report</strong><p id="composer-status">Building the visual PDF and signed preview&hellip;</p></main></body></html>
+  `);
   reportWindow.document.close();
   reportWindow.focus();
-  setStatus("PDF composer opened. Use Show full data register before printing if you want the appendix included.");
+  setStatus("Preparing the unified SENTRO PDF report...");
+  try {
+    const response = await fetch("/api/v1/copilot/reports", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ scan_id: latestReport?.scan_id || null }),
+    });
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response));
+    }
+    const artifact = await response.json();
+    if (artifact.template_id !== UNIFIED_PDF_TEMPLATE_ID || !artifact.preview_url) {
+      throw new Error("The report service returned an unsupported template.");
+    }
+    reportWindow.location.replace(artifact.preview_url);
+    setStatus("PDF composer opened with the unified SENTRO report. Use the PDF viewer to print or save it.");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to create the PDF report.";
+    const status = reportWindow.document.getElementById("composer-status");
+    if (status) status.textContent = message;
+    setStatus(message);
+  }
 }
 
 
@@ -5206,7 +5243,7 @@ function buildPolishedReportHtml(mode = "word") {
   `;
 }
 
-function buildExecutiveReportHtml(mode = "word") {
+function buildWordReportHtml() {
   const report = buildReportModel();
   const hiddenCount = latestReport?.summary?.hidden_files || latestFiles.filter((file) => file.is_hidden).length;
   const protectedCount = latestReport?.summary?.protected_files ?? latestFiles.filter(isProtectedFile).length;
@@ -5232,17 +5269,6 @@ function buildExecutiveReportHtml(mode = "word") {
       </div>
     `;
   }).join("") || '<p class="muted">No priority action required from the current scan.</p>';
-  const pdfToolbar = mode === "pdf" ? `
-    <div class="report-composer-toolbar no-print">
-      <div>
-        <strong>PDF Composer</strong>
-        <span>Default view is executive-only. Click the button to reveal all rows before printing.</span>
-      </div>
-      <button type="button" onclick="toggleRegister()" id="toggle-register-btn">Show full data register</button>
-      <button type="button" class="primary" onclick="window.print()">Print / Save PDF</button>
-    </div>
-  ` : "";
-
   return `
     <!doctype html>
     <html>
@@ -5252,8 +5278,8 @@ function buildExecutiveReportHtml(mode = "word") {
         <style>
           @page { size: A4 landscape; margin: 9mm; }
           * { box-sizing: border-box; }
-          body { margin: 0; background: ${mode === "pdf" ? "#f3f7fb" : "#eef2f7"}; color: #17202a; font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 10.8px; line-height: 1.42; }
-          .page { width: 100%; max-width: 1180px; margin: ${mode === "pdf" ? "76px auto 24px" : "24px auto"}; background: #fff; border: 1px solid #d8dee8; box-shadow: 0 24px 70px rgba(15, 23, 42, .12); }
+          body { margin: 0; background: #eef2f7; color: #17202a; font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 10.8px; line-height: 1.42; }
+          .page { width: 100%; max-width: 1180px; margin: 24px auto; background: #fff; border: 1px solid #d8dee8; box-shadow: 0 24px 70px rgba(15, 23, 42, .12); }
           .report-composer-toolbar { position: fixed; z-index: 50; left: 18px; right: 18px; top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 16px; background: rgba(255,255,255,.95); box-shadow: 0 16px 42px rgba(15, 23, 42, .16); backdrop-filter: blur(12px); }
           .report-composer-toolbar div { display: grid; gap: 2px; }
           .report-composer-toolbar strong { font-size: 13px; }
@@ -5315,7 +5341,7 @@ function buildExecutiveReportHtml(mode = "word") {
           .CRITICAL { background: #9f1239; } .HIGH { background: #c2410c; } .MEDIUM { background: #b7791f; } .LOW { background: #15803d; }
           .better { color: #15803d; font-weight: 900; } .worse { color: #9f1239; font-weight: 900; }
           .page-break { break-before: page; page-break-before: always; }
-          .full-register-section { display: ${mode === "word" ? "block" : "none"}; }
+          .full-register-section { display: block; }
           body.include-register .full-register-section { display: block; }
           body.include-register #toggle-register-btn::before { content: "Hide"; }
           body.include-register #toggle-register-btn { font-size: 0; }
@@ -5328,8 +5354,7 @@ function buildExecutiveReportHtml(mode = "word") {
           }
         </script>
       </head>
-      <body class="${mode === "word" ? "include-register" : ""}">
-        ${pdfToolbar}
+      <body class="include-register">
         <div class="page">
           <section class="cover">
             <div class="cover-top">
@@ -5434,12 +5459,12 @@ function buildExecutiveReportHtml(mode = "word") {
               </div>
             </section>
 
-            <section class="register-intro ${mode === "pdf" ? "no-print" : ""}">
+            <section class="register-intro">
               <div>
                 <strong>Full evidence register is separated from the executive story.</strong>
-                <span>${mode === "pdf" ? "Click \"Show full data register\" in the composer before printing if the PDF must include every row." : "Word export includes the full appendix below, so auditors can review every row without changing the executive summary layout."}</span>
+                <span>Word export includes the full appendix below, so auditors can review every row without changing the executive summary layout.</span>
               </div>
-              <div class="fake-button">${mode === "pdf" ? "Show data from toolbar" : `${report.priorityFiles.length} rows included`}</div>
+              <div class="fake-button">${report.priorityFiles.length} rows included</div>
             </section>
 
             <section class="full-register-section page-break">

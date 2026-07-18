@@ -415,6 +415,16 @@ async def load_session_context(principal: Principal, conversation_id: str) -> di
         return None
 
 
+async def clear_session_context(principal: Principal, conversation_id: str) -> None:
+    """Discard derived state that is stale after conversation history editing."""
+    path = _context_path(principal, conversation_id)
+
+    def remove() -> None:
+        path.unlink(missing_ok=True)
+
+    await asyncio.to_thread(remove)
+
+
 async def sweep_expired_session_contexts() -> int:
     root = _session_root()
 

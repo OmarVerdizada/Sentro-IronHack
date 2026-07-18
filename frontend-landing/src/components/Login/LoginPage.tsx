@@ -27,6 +27,9 @@ const THEMES = {
     inputBg: '#FFFFFF',
     gridLine: 'rgba(94,148,160,0.16)',
     ssoHoverBg: 'rgba(0,229,255,0.05)',
+    seamShadow: '-40px 0 64px -36px rgba(10,14,26,0.14)',
+    seamTint: 'linear-gradient(to right, rgba(30,58,138,0), rgba(30,58,138,0.07) 50%, rgba(30,58,138,0))',
+    panelBlend: 'linear-gradient(to right, #FAFAFA, #FFFFFF 220px)',
   },
   dark: {
     brandBg: '#0A0E1A',
@@ -41,6 +44,9 @@ const THEMES = {
     inputBg: 'rgba(15,21,53,0.5)',
     gridLine: 'rgba(0,229,255,0.10)',
     ssoHoverBg: 'rgba(0,229,255,0.06)',
+    seamShadow: '-40px 0 64px -36px rgba(0,0,0,0.5)',
+    seamTint: 'linear-gradient(to right, rgba(0,0,0,0), rgba(0,0,0,0.26) 50%, rgba(0,0,0,0))',
+    panelBlend: 'linear-gradient(to right, #0A0E1A, #0D1220 220px)',
   },
 } as const
 
@@ -262,6 +268,7 @@ export default function LoginPage() {
       className="login-page"
       style={{
         minHeight: '100vh',
+        position: 'relative',
         display: 'flex',
         background: t.brandBg,
         transition: EASE,
@@ -333,7 +340,7 @@ export default function LoginPage() {
           position: 'absolute', top: 'clamp(24px, 4vh, 44px)', left: 'clamp(32px, 5vw, 80px)',
           display: 'flex', alignItems: 'center', gap: '12px',
         }}>
-          <SentroLogo size={38} glowBlur={1.2} />
+          <SentroLogo size={38} glowBlur={1.2} variant={mode} />
           <span style={{
             fontFamily: FONTS.display, fontWeight: 600, fontSize: '1.05rem',
             letterSpacing: '0.14em', color: t.text, transition: EASE,
@@ -372,7 +379,7 @@ export default function LoginPage() {
           fontFamily: FONTS.mono, fontSize: '11px', letterSpacing: '0.14em',
           color: t.muted, opacity: 0.75, transition: EASE, zIndex: 1,
         }}>
-          {['SOC2', 'GDPR', 'HIPAA', 'ISO 27001'].map((item, i, arr) => (
+          {['GDPR', 'NIST', 'PCI DSS'].map((item, i, arr) => (
             <span key={item} style={{ display: 'flex', alignItems: 'center', gap: '28px' }}>
               {item}
               {i < arr.length - 1 && <span aria-hidden="true" style={{ opacity: 0.5 }}>·</span>}
@@ -386,18 +393,33 @@ export default function LoginPage() {
         className="lp-form-panel"
         style={{
           flex: '1 1 45%',
+          position: 'relative', zIndex: 1,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           padding: '48px clamp(24px, 4vw, 64px)',
-          background: t.panelBg,
+          background: t.panelBlend,
+          boxShadow: t.seamShadow,
           transition: EASE,
         }}
       >
+        {/* Seam overlay — straddles the panel boundary (40px each side) and
+            tints it with a feathered indigo wash so the halves blend. */}
+        <div
+          aria-hidden="true"
+          className="lp-seam"
+          style={{
+            position: 'absolute', top: 0, bottom: 0, left: 0, width: '80px',
+            transform: 'translateX(-50%)',
+            background: t.seamTint,
+            pointerEvents: 'none',
+          }}
+        />
         <form
           noValidate
           onSubmit={handleSubmit}
           aria-label="Sign in to SENTRO"
           style={{
             width: '100%', maxWidth: '380px',
+            position: 'relative', zIndex: 1,
             padding: '36px 32px',
             background: t.cardBg,
             border: `1px solid ${t.cardBorder}`,
@@ -636,7 +658,8 @@ export default function LoginPage() {
           }
           .lp-brand-copy h1 { display: none; }
           .lp-trust { display: none !important; }
-          .lp-form-panel { padding: 28px 20px 48px !important; }
+          .lp-form-panel { padding: 28px 20px 48px !important; box-shadow: none !important; background: ${t.panelBg} !important; }
+          .lp-seam { display: none; }
         }
       `}</style>
     </div>

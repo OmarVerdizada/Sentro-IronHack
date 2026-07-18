@@ -13,7 +13,7 @@ gsap.registerPlugin(ScrollTrigger)
 interface Phase { heading: string; subtext: string; gradient?: boolean }
 
 const PHASES: Phase[] = [
-  { heading: 'Discover', subtext: 'SENTRO scans your entire infrastructure — cloud, on-prem, SaaS, endpoints — to find every piece of sensitive data.' },
+  { heading: 'Discover', subtext: 'SENTRO scans SMB file servers, local datasets, and Windows endpoints to discover sensitive files, hidden data, and risky access.' },
   { heading: 'Classify', subtext: 'AI-powered classification identifies PII, PHI, financial data, and secrets along the route in real time.' },
   { heading: 'Monitor', subtext: 'Continuous monitoring tracks every packet of data as it flows toward the secured hub.' },
   { heading: 'Secure', subtext: 'Data arrives at the SENTRO database. Complete visibility. Zero blind spots.', gradient: true },

@@ -404,7 +404,15 @@ _CANCEL_TERMS = (
 
 def detect_cancel_topic(message: str) -> bool:
     norm = _norm(message)
-    return any(t in norm for t in _CANCEL_TERMS)
+    for term in _CANCEL_TERMS:
+        if term not in norm:
+            continue
+        residual = norm.replace(term, " ", 1)
+        residual = re.sub(r"\b(?:just|but|then|please|now)\b", " ", residual)
+        residual = re.sub(r"[^a-z0-9]+", " ", residual).strip()
+        if not residual:
+            return True
+    return False
 
 
 _GENERAL_TOPIC_SWITCH_TERMS = (

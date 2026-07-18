@@ -44,6 +44,10 @@ class HealthResponse(BaseModel):
     version: str
 
 
+class ReportArtifactRequest(BaseModel):
+    scan_id: str | None = Field(default=None, max_length=160)
+
+
 class ToolResult(BaseModel):
     tool_name: str
     content: str

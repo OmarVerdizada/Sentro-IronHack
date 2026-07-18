@@ -116,3 +116,31 @@ async def load_full_conversation(tenant_id: str, conversation_id: str) -> list[d
         return await asyncio.to_thread(read)
     except (OSError, json.JSONDecodeError):
         return []
+
+
+async def truncate_conversation(tenant_id: str, conversation_id: str, turn_index: int) -> dict:
+    """Remove the selected user turn and every message after it atomically."""
+    path = _conversation_path(tenant_id, conversation_id)
+
+    def truncate() -> dict:
+        if turn_index < 0 or not path.exists():
+            raise IndexError("Conversation turn was not found.")
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        user_positions = [index for index, row in enumerate(rows) if row.get("role") == "user"]
+        if turn_index >= len(user_positions):
+            raise IndexError("Conversation turn was not found.")
+        cut_at = user_positions[turn_index]
+        kept = rows[:cut_at]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False, suffix=".tmp") as tmp:
+            for row in kept:
+                tmp.write(json.dumps(row, ensure_ascii=False) + "\n")
+            tmp_path = Path(tmp.name)
+        try:
+            tmp_path.replace(path)
+        except OSError:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return {"kept_messages": len(kept), "removed_messages": len(rows) - len(kept)}
+
+    return await asyncio.to_thread(truncate)

@@ -12,7 +12,7 @@ from dataclasses import replace
 from typing import Awaitable, Callable
 
 from backend.store import read_scan_history, read_scan_report
-from backend.copilot import audit, controlled_verbalizer, conversation_polish, correction_controller, correction_detection, evidence_sensitivity, fast_situation_arbiter, memory, meta_renderers, product_help, provider_health, response_brainmap, route_dispatcher, routing_authority, situation_arbiter, situation_classifier, situation_guardrails, situation_policy, situation_runtime, state_writer, task_frame_controller, task_types, tools, verbalizer
+from backend.copilot import audit, controlled_verbalizer, conversation_polish, correction_controller, correction_detection, evidence_sensitivity, fast_situation_arbiter, file_queries, memory, meta_renderers, product_help, provider_health, response_brainmap, route_dispatcher, routing_authority, situation_arbiter, situation_classifier, situation_guardrails, situation_policy, situation_runtime, state_writer, task_frame_controller, task_types, tools, verbalizer
 from backend.copilot.artifacts import ArtifactError, create_report_artifact
 from backend.copilot.answer_validator import safe_fallback_for_route, validate_contract_answer
 from backend.copilot.az_canned import get_canned_response, is_unsupported_language_message
@@ -4724,6 +4724,112 @@ async def _handle_chat_impl(
         canonical_prompt_language = target_language if target_language in {"en", "ru"} else "en"
         canonical_metadata = _metadata_with_answer_language(metadata, canonical_prompt_language)
         message_id = f"msg-{uuid.uuid4().hex[:16]}"
+
+        file_query = file_queries.parse_file_query(message, session_state)
+        if file_query is not None:
+            try:
+                tool_result = await tools.query_files(
+                    principal,
+                    extension=file_query.extension,
+                    severity=file_query.severity,
+                    limit=file_query.limit,
+                )
+                tool_result = role_filter(tool_result, principal.role)
+                payload = _payload(tool_result)
+                file_sources = list(tool_result.sources)
+                file_tools = [tool_result.tool_name]
+            except NoEvidenceError:
+                payload = {
+                    "scan_id": None,
+                    "evidence_available": False,
+                    "count": 0,
+                    "items": [],
+                    "extension_counts": {},
+                }
+                file_sources = []
+                file_tools = []
+            answer = file_queries.render_file_query(file_query, payload)
+            answer = validate_output(answer, principal, [tool_result] if file_tools else [])
+            await memory.save_turn(
+                principal.tenant_id,
+                conv_id,
+                message,
+                answer,
+                file_tools,
+                [source.model_dump() for source in file_sources],
+            )
+            next_session_state = dict(session_state or {})
+            state_action = file_query.action
+            if state_action == file_queries.FILE_QUERY_EXPLANATION:
+                previous_query = (session_state or {}).get("last_file_query")
+                if isinstance(previous_query, dict):
+                    state_action = str(previous_query.get("action") or file_queries.FILE_QUERY_LIST)
+            query_state = file_query.state_payload()
+            query_state.update({
+                "action": state_action,
+                "result_count": int(payload.get("count") or 0),
+                "returned": int(payload.get("returned") or 0),
+                "scan_id": payload.get("scan_id"),
+                "evidence_available": bool(payload.get("evidence_available", True)),
+            })
+            next_session_state.update({
+                "last_file_query": query_state,
+                "last_task_type": "file_query",
+                "last_answer_type": f"file_query_{state_action}",
+                "last_result_type": "file_query",
+                "last_scan_id": payload.get("scan_id"),
+                "last_answer_text": answer[:1200],
+                "last_answer_summary": answer[:500],
+            })
+            if file_query.correction:
+                next_session_state.update(correction_controller.correction_state_effects(
+                    correction_controller.resolve_correction(message, session_state), message
+                ))
+            next_session_state = _with_language_preference(
+                next_session_state, principal, conv_id, target_language, message
+            )
+            await save_session_context(principal, conv_id, _normalize_conversation_state(next_session_state))
+            if file_query.explain_previous:
+                task_type = "file_query_explanation"
+            elif file_query.correction:
+                task_type = "file_query_correction"
+            else:
+                task_type = f"file_query_{file_query.action}"
+            total_ms = _elapsed_ms(start)
+            await audit.log_interaction(
+                principal, conv_id, len(message), "file_query", file_tools,
+                {"query_files": int(payload.get("count") or 0)}, len(answer), total_ms,
+                len(file_sources), None, target_language,
+                task_type=task_type,
+                provider_planning_called=False,
+                provider_final_called=False,
+                final_answer_mode="deterministic_file_query",
+                provider_call_count=0,
+                translator_called=False,
+                language_understanding=language_understanding_audit,
+                route_id="file_query",
+                answer_type=task_type,
+            )
+            return ChatResponse(
+                answer=answer,
+                intent="file_query",
+                task_type=task_type,
+                language=target_language,
+                sources=file_sources,
+                tools_used=file_tools,
+                conversation_id=conv_id,
+                message_id=message_id,
+                session_context_summary=_session_summary(next_session_state),
+                metadata={
+                    **language_decision_meta,
+                    "route_id": "file_query",
+                    "answer_type": task_type,
+                    "provider_planning_called": False,
+                    "provider_final_called": False,
+                    "structured_renderer_used": True,
+                    "evidence_count": int(payload.get("count") or 0),
+                },
+            )
 
         # Deterministic model-status route: always zero-provider; reads the local
         # circuit-breaker state instead of pinging the model.
